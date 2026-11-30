@@ -183,3 +183,111 @@ function inStringOrComment(s: string): boolean {
   }
   return false;
 }
+
+// ---------- hover ----------
+
+const HOVER_KEYWORDS = new Set([
+  ...KEYWORDS, 'else', 'otherwise', 'do', 'break', 'continue', 'try', 'catch', 'unwind_protect',
+  'unwind_protect_cleanup', 'end_unwind_protect', 'endif', 'endwhile', 'endfor', 'endparfor', 'endswitch',
+  'end_try_catch', 'endfunction', 'global', 'persistent', 'classdef', 'properties', 'methods', 'events',
+  'enumeration', 'endclassdef', 'endproperties', 'endmethods', 'endevents', 'endenumeration', 'arguments', 'endarguments',
+]);
+const NUMBER = /^(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?[ijIJ]?)/;
+
+/**
+ * The name under column `col` of `line` that a hover could explain: not inside a string or comment (including
+ * the text after a "..." continuation), not a struct field or method after a dot, not a keyword or number.
+ */
+export function hoverWord(line: string, col: number): { name: string; start: number; end: number } | undefined {
+  let i = 0;
+  while (i < line.length && i <= col) {
+    const c = line[i];
+    const prev = i > 0 ? line[i - 1] : '';
+    if (c === '%' || c === '#' || line.startsWith('...', i)) { return undefined; }   // the rest is a comment
+    if ((c === "'" && !/[\w)\]}'.]/.test(prev)) || c === '"') {
+      let end = closeQuote(line, i + 1, c);
+      if (end < 0) { end = line.length; }
+      if (col <= end) { return undefined; }
+      i = end + 1;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      const name = /^[A-Za-z_]\w*/.exec(line.slice(i))![0];
+      const end = i + name.length;
+      if (col < end) {
+        if (prev === '.' || HOVER_KEYWORDS.has(name)) { return undefined; }
+        return { name, start: i, end };
+      }
+      i = end;
+      continue;
+    }
+    if (/\d/.test(c) || (c === '.' && /\d/.test(line[i + 1] ?? ''))) {
+      i += NUMBER.exec(line.slice(i))?.[0].length || 1;
+      continue;
+    }
+    i++;
+  }
+  return undefined;
+}
+
+// ---------- help text as Markdown ----------
+
+/** Escape Markdown by hand (MarkdownString.appendText turns spaces into &nbsp;, so long text would not wrap). */
+export function escapeMarkdown(s: string): string {
+  return s.replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
+}
+
+const TEX_CODE = new Set(['code', 'qcode', 'samp', 'command', 'env', 'file', 'option', 'kbd', 'key', 'verb', 't', 'indicateurl']);
+const TEX_EMPH = new Set(['var', 'emph', 'dfn', 'i', 'cite', 'sc']);
+const TEX_STRONG = new Set(['strong', 'b']);
+const TEX_LINK = new Set(['ref', 'xref', 'pxref', 'url', 'uref', 'email']);
+const TEX_SYMBOL: Record<string, string> = {
+  dots: '…', result: '⇒', equiv: '≡', expansion: '↦', print: '-|', error: 'error→', point: '∗', minus: '−', bullet: '•',
+};
+
+/** Texinfo help text (a paragraph of it) as Markdown: @var{x} in italics, @code{x} as code, other markup removed. */
+export function texinfoToMarkdown(s: string): string {
+  return texinfoMd(s).replace(/\s+/g, ' ').trim();
+}
+
+function texinfoMd(s: string): string {
+  let out = '';
+  let text = '';
+  const flush = () => { out += escapeMarkdown(text); text = ''; };
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c !== '@') { text += c; i++; continue; }
+    const n = s[i + 1] ?? '';
+    if (n === '@' || n === '{' || n === '}') { text += n; i += 2; continue; }
+    const cmd = /^[A-Za-z]+/.exec(s.slice(i + 1))?.[0];
+    if (!cmd) { i++; continue; }
+    const after = i + 1 + cmd.length;
+    const g = s[after] === '{' ? bracedGroup(s, after) : undefined;
+    if (!g) {
+      // A command without braces (@noindent, @end example, @cindex word): drop it, and its argument where it has one.
+      const withArg = /^(end|cindex|findex|c|comment)$/.test(cmd);
+      i = withArg ? after + (/^\s*\S*/.exec(s.slice(after))?.[0].length ?? 0) : after;
+      continue;
+    }
+    flush();
+    i = g.next;
+    if (cmd in TEX_SYMBOL) { out += TEX_SYMBOL[cmd]; }
+    else if (TEX_CODE.has(cmd)) { out += '`' + cleanTexinfo(g.text).replace(/`/g, "'") + '`'; }
+    else if (TEX_EMPH.has(cmd)) { const t = texinfoMd(g.text).trim(); out += t ? `*${t}*` : ''; }
+    else if (TEX_STRONG.has(cmd)) { const t = texinfoMd(g.text).trim(); out += t ? `**${t}**` : ''; }
+    else if (TEX_LINK.has(cmd)) { out += texinfoMd(g.text.split(',')[0]); }
+    else if (cmd !== 'footnote') { out += texinfoMd(g.text); }
+  }
+  flush();
+  return out;
+}
+
+/** Shorten Markdown text to about `max` characters, at the end of a sentence when there is one. */
+export function shortenMarkdown(md: string, max = 700): string {
+  if (md.length <= max) { return md; }
+  const cut = md.lastIndexOf('\\. ', max);
+  if (cut > max / 3) { return md.slice(0, cut + 2) + ' …'; }
+  const sp = md.lastIndexOf(' ', max);
+  return md.slice(0, sp > 0 ? sp : max) + ' …';
+}

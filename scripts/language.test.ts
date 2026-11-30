@@ -5,7 +5,12 @@ import * as path from 'path';
 import * as oniguruma from 'vscode-oniguruma';
 import * as vsctm from 'vscode-textmate';
 import { parse } from '../src/language/parser';
-import { callContext, cleanTexinfo, completionPrefix, parseDeftypefn, signatureFromDeclaration } from '../src/language/signatures';
+import { helpFromRecords } from '../src/language/help';
+import { docUrl, isOctaveFile, manualDirs, OctaveManual, parseFunctionIndex } from '../src/language/manual';
+import {
+  callContext, cleanTexinfo, completionPrefix, escapeMarkdown, hoverWord, parseDeftypefn, shortenMarkdown, signatureFromDeclaration,
+  texinfoToMarkdown,
+} from '../src/language/signatures';
 
 const root = path.join(__dirname, '..');
 const fnSummary = (r: ReturnType<typeof parse>) =>
@@ -177,6 +182,97 @@ console.log('parser: all assertions passed');
   assert.deepStrictEqual(completionPrefix("y = x' + ab"), { prefix: 'ab', segmentStart: 9 });
 }
 console.log('signatures: all assertions passed');
+
+// ---------------- hover word, help Markdown, manual index ----------------
+{
+  const at = (line: string, word: string, nth = 0) => {
+    let i = -1;
+    for (let k = 0; k <= nth; k++) { i = line.indexOf(word, i + 1); }
+    return hoverWord(line, i + 1)?.name;
+  };
+  const l1 = "y = linspace(0, 1, 5); % linspace in a comment";
+  assert.strictEqual(at(l1, 'linspace'), 'linspace');
+  assert.deepStrictEqual(hoverWord(l1, 4), { name: 'linspace', start: 4, end: 12 });
+  assert.strictEqual(hoverWord(l1, 11)?.name, 'linspace');   // last character
+  assert.strictEqual(hoverWord(l1, 12), undefined);          // the "("
+  assert.strictEqual(at(l1, 'linspace', 1), undefined);      // in the comment
+  assert.strictEqual(at(l1, 'comment'), undefined);
+  assert.strictEqual(at("s = 'linspace'; t = \"zeros\";", 'linspace'), undefined);   // strings
+  assert.strictEqual(at("s = 'linspace'; t = \"zeros\";", 'zeros'), undefined);
+  assert.strictEqual(at("s = 'it''s'; v = numel(s);", 'numel'), 'numel');            // after a string with ''
+  assert.strictEqual(at("b = a' * ones(3);", 'ones'), 'ones');                      // transpose, not a string
+  assert.strictEqual(at('st.linspace = 1; obj.method(2);', 'linspace'), undefined);  // fields / methods
+  assert.strictEqual(at('st.linspace = 1; obj.method(2);', 'method'), undefined);
+  assert.strictEqual(at('st.linspace = 1;', 'st'), 'st');
+  assert.strictEqual(at('x = a(end) + 1e5;', 'end'), undefined);                     // keyword
+  assert.strictEqual(at('x = 1e5 + 2.5e-3i;', 'e5'), undefined);                     // part of a number
+  assert.strictEqual(at('for k = 1:n', 'for'), undefined);
+  assert.strictEqual(at('x = sum(y) ... sum of y', 'sum', 1), undefined);            // after a continuation
+  assert.strictEqual(at('x = sum(y) ... sum of y', 'sum'), 'sum');
+  assert.strictEqual(at('# octave comment with zeros', 'zeros'), undefined);
+  assert.strictEqual(hoverWord('x = 1;', 3), undefined);                              // "="
+
+  assert.strictEqual(escapeMarkdown('a_b *c* [d](e)'), 'a\\_b \\*c\\* \\[d\\]\\(e\\)');
+  assert.strictEqual(texinfoToMarkdown('Return a row vector with @var{n} linearly spaced elements between @var{start} and @var{end}.'),
+    'Return a row vector with *n* linearly spaced elements between *start* and *end*\\.');
+  assert.strictEqual(texinfoToMarkdown('Split @var{str} using @qcode{"delimiters"}; see @ref{Strings, , strings} and @code{strjoin (@var{c})}.'),
+    'Split *str* using `"delimiters"`; see Strings and `strjoin (c)`\\.');
+  assert.strictEqual(texinfoToMarkdown('Values @math{x_i} with @@ and @{braces@} @dots{} @strong{now}'),
+    'Values x\\_i with @ and \\{braces\\} … **now**');
+  assert.strictEqual(texinfoToMarkdown('@noindent Text @cindex foo here'), 'Text here');
+  assert.strictEqual(shortenMarkdown('Short\\.'), 'Short\\.');
+  const long = 'First sentence is here\\. ' + 'word '.repeat(200);
+  assert.strictEqual(shortenMarkdown(long, 60),'First sentence is here\\. …');
+  assert.ok(shortenMarkdown('x'.repeat(50) + ' ' + 'y'.repeat(200), 100).endsWith(' …'));
+
+  // helpFromRecords: texinfo help -> plain and Markdown descriptions
+  const info = helpFromRecords('linspace', [['FMT', 'texinfo'],
+    ['SIG', '@deftypefn  {} {@var{y} =} linspace (@var{start}, @var{end})'],
+    ['DOC', 'Return a row vector with @var{n} linearly spaced elements.']])!;
+  assert.deepStrictEqual(info.signatures.map(s => s.label), ['y = linspace (start, end)']);
+  assert.strictEqual(info.doc, 'Return a row vector with n linearly spaced elements.');
+  assert.strictEqual(info.docMd, 'Return a row vector with *n* linearly spaced elements\\.');
+  assert.strictEqual(helpFromRecords('x', [['FMT', 'plain text'], ['DOC', 'Helper for a_b.m']])!.docMd, 'Helper for a\\_b\\.m');
+  assert.strictEqual(helpFromRecords('x', [['FMT', 'Not found']]), undefined);
+
+  // Manual index
+  const html = `<tr><td></td><td class="printindex-index-entry"><a href="Keywords.html#index-_005f_005fFILE_005f_005f"><code>__FILE__</code></a></td></tr>
+<td><a href="Splitting-and-Joining-Strings.html#index-strsplit-1"><code>strsplit</code></a></td>
+<td><a href="Splitting-and-Joining-Strings.html#index-strsplit"><code>strsplit</code></a></td>
+<td><a href="Other.html#index-strsplit-2"><code>strsplit</code></a></td>
+<td><a href="Arithmetic-Ops.html#index-_002b"><code>+</code></a></td>
+<td><a href="Comparison-Ops.html#index-_0026_0026"><code>&amp;&amp;</code></a></td>
+<td><a href="Special-Utility-Matrices.html#index-linspace"><code>linspace</code></a></td>`;
+  const idx = parseFunctionIndex(html);
+  assert.strictEqual(idx.get('strsplit'), 'Splitting-and-Joining-Strings.html#index-strsplit');
+  assert.strictEqual(idx.get('linspace'), 'Special-Utility-Matrices.html#index-linspace');
+  assert.strictEqual(idx.get('__FILE__'), 'Keywords.html#index-_005f_005fFILE_005f_005f');
+  assert.ok(!idx.has('+') && !idx.has('&&'));
+  assert.strictEqual(docUrl('A.html#index-a', '11.1.0'), 'https://docs.octave.org/v11.1.0/A.html#index-a');
+  assert.strictEqual(docUrl('A.html#index-a', '11.0.0-dev+'), 'https://docs.octave.org/latest/A.html#index-a');
+  assert.strictEqual(docUrl('A.html#index-a', undefined), 'https://docs.octave.org/latest/A.html#index-a');
+  const exe = 'C:\\Program Files\\GNU Octave\\Octave-11.1.0\\mingw64\\bin\\octave-gui.exe';
+  assert.ok(isOctaveFile('C:\\Program Files\\GNU Octave\\Octave-11.1.0\\mingw64\\share\\octave\\11.1.0\\m\\strings\\strsplit.m', exe));
+  assert.ok(!isOctaveFile('C:\\Users\\me\\proj\\strsplit.m', exe));
+  assert.ok(!isOctaveFile('C:\\Program Files\\GNU Octave\\Octave-11.1.0\\mingw64\\share\\octave\\packages\\signal-1.4.5\\x.m', exe));
+  assert.strictEqual(manualDirs(exe)[0], 'C:\\Program Files\\GNU Octave\\Octave-11.1.0\\mingw64\\share\\doc\\octave\\octave.html');
+
+  // The installed manual of the dev machine, when present: linspace must resolve to a page that exists.
+  if (process.platform === 'win32' && fs.existsSync(manualDirs(exe)[0])) {
+    void (async () => {
+      const m = new OctaveManual();
+      const url = await m.urlFor('linspace', exe, '11.1.0');
+      assert.ok(url?.startsWith('https://docs.octave.org/v11.1.0/'), String(url));
+      const page = url!.slice('https://docs.octave.org/v11.1.0/'.length).split('#');
+      const pageHtml = fs.readFileSync(path.join(manualDirs(exe)[0], page[0]), 'utf8');
+      assert.ok(pageHtml.includes(`id="${page[1]}"`), url);
+      assert.strictEqual(await m.urlFor('debug_helper', exe, '11.1.0'), undefined);   // no manual entry
+      assert.strictEqual(await m.urlFor('linspace', exe, '11.1.0', 'C:\\work\\linspace.m'), undefined);   // shadowed
+      console.log(`manual: installed index resolves linspace -> ${url}`);
+    })().catch(e => { console.error(e); process.exit(1); });
+  }
+}
+console.log('hover/help markdown/manual: all assertions passed');
 
 // ---------------- grammar ----------------
 async function grammarTests(): Promise<void> {

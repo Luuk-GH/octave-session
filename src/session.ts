@@ -6,6 +6,7 @@ import { BreakpointSync } from './breakpoints';
 import { ConsoleView } from './consoleView';
 import { octaveLiteral, parseRecords, writeHelpers } from './helpers';
 import { helpFromRecords, HelpInfo } from './language/help';
+import { OctaveManual } from './language/manual';
 import { Interrupter } from './interrupt';
 import { resolveOctave } from './locator';
 import { OctaveProcess, OctaveState, PromptKind, QueryResult } from './octaveProcess';
@@ -39,6 +40,10 @@ export class SessionManager implements vscode.Disposable {
   private webview: CommandWindowReveal | undefined;
   private uiRevealed = false;
   private helpCache = new Map<string, Promise<HelpInfo | undefined>>();
+  private readonly manual = new OctaveManual();
+  /** Executable and OCTAVE_VERSION of the current (or last) process, for documentation links. */
+  private octaveExe: string | undefined;
+  private octaveVersion: string | undefined;
   private readonly promptEmitter = new vscode.EventEmitter<{ kind: 'ready' | 'more' | 'debug'; hidden: boolean }>();
   private readonly outputEmitter = new vscode.EventEmitter<{ text: string; stream: 'out' | 'err' }>();
   private readonly exitEmitter = new vscode.EventEmitter<void>();
@@ -201,12 +206,31 @@ export class SessionManager implements vscode.Disposable {
     if (hit) { return hit; }
     const proc = this.proc;
     if (!proc || (proc.state !== 'idle' && proc.state !== 'debug')) { return Promise.resolve(undefined); }
-    const p = withTimeout(proc.query(`__vsc_sig__(${octaveLiteral(name)});`, { background: true }), 2000).then(r => {
+    const p = withTimeout(proc.query(`__vsc_sig__(${octaveLiteral(name)});`, { background: true }), 2000).then(async r => {
       if (!r || r.kind === 'cancelled') { this.helpCache.delete(name); return undefined; }
-      return helpFromRecords(name, parseRecords(r.out));
+      const info = helpFromRecords(name, parseRecords(r.out));
+      // The manual's index is a local file: no network until a Documentation link is clicked.
+      if (info) { info.docUrl = await this.manual.urlFor(name, this.octaveExe, this.octaveVersion, info.file).catch(() => undefined); }
+      return info;
     });
     this.helpCache.set(name, p);
     return p;
+  }
+
+  /**
+   * "3x4 double" when `name` is a variable of the current workspace (or debug frame), for the editor hover.
+   * Null when it is not a variable. Like completion, only asked when Octave is idle with nothing queued
+   * (undefined otherwise: unknown).
+   */
+  async variableInfo(name: string): Promise<string | null | undefined> {
+    const proc = this.proc;
+    if (!/^[A-Za-z]\w*$/.test(name) || !proc || (proc.state !== 'idle' && proc.state !== 'debug')) { return undefined; }
+    // Plain statements (no helper function) so the variables of the current debug frame are seen; nothing sets ans.
+    const q = `if exist("${name}", "var") == 1, printf("%sVAR%s%s %s%s", char(29), char(31), `
+      + `regexprep(sprintf("%dx", size(${name})), "x$", ""), class(${name}), char(30)); end`;
+    const r = await withTimeout(proc.query(q, { background: true }), 1500);
+    if (!r || r.kind === 'cancelled') { return undefined; }
+    return parseRecords(r.out).find(f => f[0] === 'VAR')?.[1] ?? null;
   }
 
   /**
@@ -422,6 +446,8 @@ export class SessionManager implements vscode.Disposable {
 
     const proc = new OctaveProcess(launch, this.interrupter, m => this.log.info(m));
     this.proc = proc;
+    this.octaveExe = launch.exe;
+    this.octaveVersion = undefined;
     const info = (text: string) => this.forViews(v => v.info(text));
     proc.on('output', (text, stream) => {
       if (this.proc !== proc || !text) { return; }  // late output of a replaced process
@@ -499,6 +525,7 @@ export class SessionManager implements vscode.Disposable {
     }
     if (/error/i.test(r.err)) { this.log.warn(`adding helper path: ${r.err.trim()}`); }
     const version = r.out.trim();
+    this.octaveVersion = version;
     this.log.info(`Octave ${version} started (${launch.exe})`);
     if (/^\d/.test(version) && Number(version.split('.')[0]) < 6) {
       void vscode.window.showWarningMessage(`Octave ${version} is older than 6.0; some features (debugger, completion) may not work. Please update Octave.`);
@@ -523,6 +550,7 @@ export class SessionManager implements vscode.Disposable {
   private stopProcess(): void {
     const proc = this.proc;
     this.proc = undefined;
+    this.helpCache.clear();   // a restarted session may have another path (and Octave)
     // Its own exit event is ignored from here on (it is no longer the current process), so tell listeners now.
     if (proc && proc.state !== 'exited') { this.exitEmitter.fire(); this.forViews(v => v.resetInput()); }
     proc?.dispose();

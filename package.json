@@ -312,6 +312,16 @@
           "default": "webview",
           "markdownDescription": "Which Command Window opens for the Octave session. Both show the same session (same process and workspace); the other one stays available through **Octave: Show Command Window as Terminal** or the Command Window view."
         },
+        "octave.commandWindow.collapseLongOutput": {
+          "type": "boolean",
+          "default": true,
+          "description": "In the Command Window, collapse output longer than 40 lines once its command finishes (a button shows it all again)."
+        },
+        "octave.editorHover": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Hovering a name in an Octave editor shows its usage and description from the session's help, links to its file and (for Octave's own functions) its page in the online manual. For workspace variables it shows their size and class. Octave is only asked while it is idle; a hover never starts it."
+        },
         "octave.sectionSeparators": {
           "type": "boolean",
           "default": true,

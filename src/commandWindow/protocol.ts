@@ -19,10 +19,19 @@ export interface HelpResult {
   doc: string;
   /** Defining file, when it is an m-file. */
   file?: string;
+  /** Page of Octave's online manual (Octave's own functions only). */
+  docUrl?: string;
+}
+
+/** Settings that change how the webview renders (sent when it loads and when they change). */
+export interface WebviewSettings {
+  /** octave.commandWindow.collapseLongOutput: collapse long output once its command finishes. */
+  collapseLongOutput: boolean;
 }
 
 /** Extension -> webview. */
 export type ToWebview =
+  | { type: 'config'; settings: WebviewSettings }
   | { type: 'echo'; text: string; prompt: string }
   | { type: 'output'; text: string; stream: 'out' | 'err' }
   | { type: 'info'; text: string }
@@ -44,6 +53,7 @@ export type FromWebview =
   | { type: 'help'; id: number; name: string }
   | { type: 'openFile'; file: string; line?: number }
   | { type: 'openFunction'; name: string; line?: number }
+  | { type: 'openDoc'; url: string }
   | { type: 'clear' }
   | { type: 'testResult'; id: number; result: unknown };
 

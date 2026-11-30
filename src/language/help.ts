@@ -1,9 +1,19 @@
 import * as fs from 'fs';
 import { parse } from './parser';
-import { cleanTexinfo, parseDeftypefn, Signature, signatureFromDeclaration } from './signatures';
+import { cleanTexinfo, escapeMarkdown, parseDeftypefn, Signature, signatureFromDeclaration, texinfoToMarkdown } from './signatures';
 
 /** Usage forms and a short description of a function, from Octave's help (see the __vsc_sig__ helper). */
-export interface HelpInfo { signatures: Signature[]; doc: string; /** Defining m-file, if any. */ file?: string; }
+export interface HelpInfo {
+  signatures: Signature[];
+  /** Description as plain text. */
+  doc: string;
+  /** The same description as Markdown (variables in italics, code as code). */
+  docMd: string;
+  /** Defining m-file, if any. */
+  file?: string;
+  /** Page of Octave's online manual (functions that ship with Octave only). */
+  docUrl?: string;
+}
 
 /** Build signatures and a description from __vsc_sig__ records. */
 export function helpFromRecords(name: string, recs: string[][]): HelpInfo | undefined {
@@ -23,6 +33,8 @@ export function helpFromRecords(name: string, recs: string[][]): HelpInfo | unde
     } catch { /* unreadable file */ }
   }
   const rawDoc = recs.find(r => r[0] === 'DOC')?.[1] ?? '';
-  const doc = fmt === 'texinfo' ? cleanTexinfo(rawDoc) : rawDoc.trim();
-  return { signatures, doc, file };
+  const texinfo = fmt === 'texinfo';
+  const doc = texinfo ? cleanTexinfo(rawDoc) : rawDoc.trim();
+  const docMd = texinfo ? texinfoToMarkdown(rawDoc) : escapeMarkdown(doc.replace(/\s+/g, ' '));
+  return { signatures, doc, docMd, file };
 }
