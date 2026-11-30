@@ -28,12 +28,21 @@ same session that Run, the debugger and the MCP server use: one Octave process, 
 - **Output:** select and copy with the mouse, errors in red, warnings in yellow. File paths and the "called from"
   lines of an error are links that open the file at that line. Long outputs collapse once the command finishes
   (*Show all N lines* expands them; `octave.commandWindow.collapseLongOutput` turns this off). `clc` clears it, and so does the *Clear* button in the title bar.
+- Heavy output stays fast: it is drawn once per frame, and each command keeps its last 10,000 lines. Stop ends a
+  flood at once and says how many lines it skipped.
 - **Input line** with Octave syntax highlighting: **Enter** runs, **Shift+Enter** adds a line (the block runs as
-  one), **↑/↓** recall earlier commands that start with what you typed, **Esc** clears the line.
+  one), **Esc** clears the line.
+- **Command History pop-up**, like MATLAB's: **↑** lists earlier commands that start with what you typed (a command
+  repeated right after itself shows once, as `2x`). **↑/↓** move, **Shift+↑/↓** select several, **Enter** runs them
+  in order, **→** (or Tab) puts them on the line to edit, **Esc** closes; double-click runs. Turn off
+  `octave.commandWindow.historyPopup` to recall commands on the line with ↑/↓ instead.
+- **File and folder names** complete in path arguments (`load('`, `cd `, `addpath('`, `fopen('`, `edit f`, …):
+  names in Octave's current folder or the folder typed so far, folders first. Accepting a folder lists its contents.
+- **Signature box** while you type a call: the function's usage forms (`linspace (start, end, n)  2 of 2`) with the
+  current argument in bold; **Alt+↑/↓** switches forms, ⓘ opens the documentation.
 - **Completion** pop-up from the live session (variables, struct fields, functions on the path; **Ctrl+Space** or
-  **Tab**), a **help tooltip** when you hover a name (usage, description, the defining file and, for Octave's own
-  functions, a **Documentation** link to the online manual for your version), and the usage of the function you
-  are typing a call to under the input line. These only ask Octave when it is idle.
+  **Tab**) and a **help tooltip** when you hover a name (usage, description, the defining file and, for Octave's own
+  functions, a **Documentation** link to the online manual for your version). These only ask Octave when it is idle.
 - `edit name` and `open name` open scripts and functions (also Octave's own) in the VS Code editor; `edit newname`
   creates `newname.m` in the current folder, and `edit` alone opens a new untitled file.
 - The classic terminal view is still there: *Octave: Show Command Window as Terminal* (or the terminal icon in the
@@ -64,6 +73,11 @@ with their values; hover for size and class. Expand structs, cells and matrices.
 the Command Window, copy its value, **Rename** it (F2), **Edit Value…** (type any Octave expression, such as
 `[1 2 3]*2`) or delete it. The title bar sorts (name, class, size or Octave's order), refreshes or clears the
 workspace. It updates after every command, and works on the paused function's workspace while debugging.
+
+**Open Variable** (right-click, Ctrl+D or Enter in the Workspace view, or `openvar A` in the Command Window) opens a
+variable in an editor tab, like MATLAB's Variables editor. Matrices show in a scrollable grid that only fetches the
+visible part, so large matrices open instantly; N-D arrays get a page selector, struct fields and cell elements open
+in their own tab, and Ctrl+C copies a selection as tab-separated values. It refreshes after each command.
 
 ![The Workspace view lists the session's variables; the struct s is expanded; a new field added in the Command Window appears in the view](media/gifs/workspace.gif)
 
@@ -105,6 +119,7 @@ or run `code --install-extension octave-session-<version>.vsix`. Then open a `.m
 | `octave.startupCommands` | `[]` | Commands run when a session starts, e.g. `["pkg load signal"]`. |
 | `octave.commandWindow.view` | `webview` | Which Command Window opens: `webview` (the panel view with links, completion and help) or `terminal` (the raw Octave terminal; closing it ends the session). |
 | `octave.commandWindow.collapseLongOutput` | `true` | Collapse long output once its command finishes. |
+| `octave.commandWindow.historyPopup` | `true` | ↑ opens the Command History pop-up; off: ↑/↓ recall on the line. |
 | `octave.editorHover` | `true` | Hover help for functions and variables in `.m` files. |
 | `octave.workspace.sort` | `name` | Workspace view order: `name`, `class`, `size` or `none` (Octave's order). |
 | `octave.workspace.sortDescending` | `false` | Reverse the Workspace view order. |

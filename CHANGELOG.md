@@ -1,7 +1,26 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0
 
+- **Command History pop-up** on ↑ in the Command Window, like MATLAB's: earlier commands that start with what you
+  typed (a direct repeat shows once as `2x`). ↑/↓ move, Shift+↑/↓ select several, Enter runs them in order, → or
+  Tab puts them on the line, Esc closes, double-click runs. Setting `octave.commandWindow.historyPopup` (off: ↑/↓
+  recall on the line as before).
+- **File and folder name completion** in path arguments (`load('`, `cd `, `addpath('`, `fopen('`, `imread('`,
+  `edit f`, …): names in Octave's current folder or the folder typed so far, folders first; accepting a folder
+  lists its contents. Works while Octave is busy.
+- **Signature box** while typing a call (replaces the usage line under the input): the usage forms from Octave's
+  help with "1 of N", the current argument in bold, Alt+↑/↓ to switch forms, ⓘ for the documentation.
+- **Variable viewer** (*Open Variable*: Workspace view context menu, Ctrl+D or Enter there, the Command Palette, or
+  `openvar A` in the Command Window). Matrices open in a scrollable grid in an editor tab that only fetches what is
+  visible, so million-element matrices open instantly; complex, integer, logical, char, sparse and N-D arrays
+  (page selector); struct fields and cell elements open in their own tab; other values show as `disp` text.
+  Refreshes after each command, follows the debugger's frame, and Ctrl+C copies a selection as tab-separated text.
+- **Output floods no longer freeze the Command Window.** Output is drawn once per frame, in pieces the browser skips
+  while out of view, and one command keeps its last 10,000 lines. 20,000 lines are on screen in 0.3 s (was 37 s)
+  and the window keeps answering (was frozen for minutes). Stop during a flood ends it at once, says how many lines
+  it skipped, and `>>` returns in about 0.1 s (before: not within 4 minutes). The terminal view batches its writes too.
+- The Command Window's help tooltip shows formatted help text instead of raw Texinfo (`@code{…}`).
 - **Hover help in Octave editors:** usage, description, a link to the defining file and a Documentation link.
   Workspace variables show their size and class. Octave is only asked while idle (`octave.editorHover`).
 - **Documentation links** to the online Octave manual for your Octave version, for Octave's own functions, in the

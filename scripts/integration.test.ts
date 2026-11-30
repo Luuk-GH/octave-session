@@ -1433,6 +1433,8 @@ async function variableViewerTests(api: OctaveExtensionApi, testDir: string): Pr
   const ds = vscode.debug.activeDebugSession;
   if (ds) { await ds.customRequest('continue', { threadId: 1 }); }
   await waitFor(() => api.session.state === 'idle', 15000);
+  // The debugger may have put the stopped file's editor over the viewer tab; a hidden viewer refreshes when shown.
+  p = await open('m');
   s = await snapUntil(p, x => x.state === 'missing');
   check('viewer: frame variable gone after the run', s?.state === 'missing', JSON.stringify(s?.state));
   vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
