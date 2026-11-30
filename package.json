@@ -148,6 +148,46 @@
         "title": "Clear Command Window",
         "category": "Octave",
         "icon": "$(clear-all)"
+      },
+      {
+        "command": "octave.workspace.rename",
+        "title": "Rename Variable",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.workspace.edit",
+        "title": "Edit Value…",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.workspace.sort.name",
+        "title": "Sort by Name",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.workspace.sort.class",
+        "title": "Sort by Class",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.workspace.sort.size",
+        "title": "Sort by Size",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.workspace.sort.none",
+        "title": "Sort in Octave's Order",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.workspace.sortAscending",
+        "title": "Ascending Order",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.workspace.sortDescending",
+        "title": "Descending Order",
+        "category": "Octave"
       }
     ],
     "menus": {
@@ -171,6 +211,11 @@
         }
       ],
       "view/title": [
+        {
+          "submenu": "octave.workspace.sortMenu",
+          "when": "view == octave.workspace",
+          "group": "navigation@0"
+        },
         {
           "command": "octave.workspace.refresh",
           "when": "view == octave.workspace",
@@ -226,7 +271,17 @@
         {
           "command": "octave.workspace.delete",
           "when": "view == octave.workspace && viewItem == octaveVariable",
+          "group": "3_edit@3"
+        },
+        {
+          "command": "octave.workspace.rename",
+          "when": "view == octave.workspace && viewItem == octaveVariable",
           "group": "3_edit@1"
+        },
+        {
+          "command": "octave.workspace.edit",
+          "when": "view == octave.workspace && viewItem == octaveVariable",
+          "group": "3_edit@2"
         }
       ],
       "commandPalette": [
@@ -257,6 +312,66 @@
         {
           "command": "octave.commandWindow.clear",
           "when": "octave.used"
+        },
+        {
+          "command": "octave.workspace.rename",
+          "when": "false"
+        },
+        {
+          "command": "octave.workspace.edit",
+          "when": "false"
+        },
+        {
+          "command": "octave.workspace.sort.name",
+          "when": "false"
+        },
+        {
+          "command": "octave.workspace.sort.class",
+          "when": "false"
+        },
+        {
+          "command": "octave.workspace.sort.size",
+          "when": "false"
+        },
+        {
+          "command": "octave.workspace.sort.none",
+          "when": "false"
+        },
+        {
+          "command": "octave.workspace.sortAscending",
+          "when": "false"
+        },
+        {
+          "command": "octave.workspace.sortDescending",
+          "when": "false"
+        }
+      ],
+      "octave.workspace.sortMenu": [
+        {
+          "command": "octave.workspace.sort.name",
+          "group": "1_key@1"
+        },
+        {
+          "command": "octave.workspace.sort.class",
+          "group": "1_key@2"
+        },
+        {
+          "command": "octave.workspace.sort.size",
+          "group": "1_key@3"
+        },
+        {
+          "command": "octave.workspace.sort.none",
+          "group": "1_key@4"
+        },
+        {
+          "command": "octave.workspace.sortDescending",
+          "when": "!octave.workspace.descending",
+          "group": "2_order@1"
+        },
+        {
+          "command": "octave.workspace.sortAscending",
+          "when": "octave.workspace.descending",
+          "group": "2_order@1"
         }
       ]
     },
@@ -279,6 +394,11 @@
       {
         "command": "octave.workspace.delete",
         "key": "delete",
+        "when": "focusedView == octave.workspace"
+      },
+      {
+        "command": "octave.workspace.rename",
+        "key": "f2",
         "when": "focusedView == octave.workspace"
       }
     ],
@@ -330,6 +450,28 @@
           "maximum": 65525,
           "markdownDescription": "Preferred port of the MCP server. If it is taken (for example by another VS Code window), the next ports up to +10 are tried.",
           "scope": "machine-overridable"
+        },
+        "octave.workspace.sort": {
+          "type": "string",
+          "enum": [
+            "name",
+            "class",
+            "size",
+            "none"
+          ],
+          "enumDescriptions": [
+            "Alphabetically",
+            "By class, then name",
+            "By number of elements, then dimensions",
+            "Octave's own order"
+          ],
+          "default": "name",
+          "markdownDescription": "How the Workspace view orders variables. Also set from the view's **Sort** menu."
+        },
+        "octave.workspace.sortDescending": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Sort the Workspace view in descending order (ignored for Octave's own order)."
         }
       }
     },
@@ -445,7 +587,14 @@
           "contextualTitle": "Octave"
         }
       ]
-    }
+    },
+    "submenus": [
+      {
+        "id": "octave.workspace.sortMenu",
+        "label": "Sort",
+        "icon": "$(list-ordered)"
+      }
+    ]
   },
   "scripts": {
     "compile": "npm run typecheck && node esbuild.mjs",
@@ -454,7 +603,7 @@
     "package": "node scripts/vsix-readme.mjs && vsce package --no-rewrite-relative-links --readme-path dist/README.vsix.md",
     "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production",
     "smoke": "esbuild scripts/smoke.ts --bundle --platform=node --target=node20 --outfile=dist/smoke.js --log-level=warning && node scripts/run-detached.mjs dist/smoke.js",
-    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js",
+    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js && esbuild scripts/workspaceEdit.test.ts --bundle --platform=node --outfile=dist/workspaceEdit.test.js --log-level=warning && node dist/workspaceEdit.test.js",
     "test:integration": "node esbuild.mjs && esbuild scripts/integration.test.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/integration.test.js --log-level=warning && node scripts/run-integration.mjs",
     "test:prompts": "esbuild scripts/prompts.test.ts --bundle --platform=node --target=node20 --outfile=dist/prompts.test.js --log-level=warning && node scripts/run-detached.mjs dist/prompts.test.js",
     "smoke:debug": "esbuild scripts/debug-smoke.ts --bundle --platform=node --target=node20 --outfile=dist/debug-smoke.js --log-level=warning && node scripts/run-detached.mjs dist/debug-smoke.js",

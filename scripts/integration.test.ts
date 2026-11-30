@@ -427,6 +427,114 @@ export async function run(): Promise<void> {
       }, 10000);
       check('workspace view: Delete clears the variable and refreshes', !!after && (await probe('exist("ws_num")')) === '0');
       await api.session.execute('clear ws_mat ws_s ws_c');
+
+      // Rename, Edit Value and Sort (input boxes are answered through the test hook)
+      const asked: any[] = [];
+      const answer = (text: string | undefined) => { api.workspace.testInput = o => { asked.push({ value: o.value, bad: o.validateInput?.(text ?? 'ok') }); return text; }; };
+      const roots2 = async (want: (r: any[]) => boolean) => waitForAsync(async () => {
+        await vscode.commands.executeCommand('octave.workspace.focus');  // the debugger may have switched the side bar
+        api.workspace.invalidate();
+        const r = await api.workspace.getChildren();
+        return want(r) ? r : undefined;
+      }, 10000) as Promise<any[] | undefined>;
+      const find = (r: any[] | undefined, n: string) => r?.find(v => v.name === n);
+      await api.session.execute('clear all; rn_a = 5; rn_b = [1 2 3]; rn_txt = "hello"; rn_big = zeros(20,20); rn_s.f = 1; rn_h = @(x) x + 1;');
+      let r = await roots2(x => !!find(x, 'rn_h'));
+      check('workspace edit: default sort is by name', r?.map(v => v.name).join(',') === 'rn_a,rn_b,rn_big,rn_h,rn_s,rn_txt', r?.map(v => v.name).join(','));
+
+      answer('rn_c');
+      await vscode.commands.executeCommand('octave.workspace.rename', find(r, 'rn_a'));
+      r = await roots2(x => !!find(x, 'rn_c'));
+      check('workspace edit: rename moves the value', !!r && !find(r, 'rn_a') && find(r, 'rn_c')?.value === '5' && asked[0].value === 'rn_a' && asked[0].bad === undefined,
+        JSON.stringify(r?.map(v => v.name)));
+      let msg: any;
+      answer('rn_b');
+      msg = await vscode.commands.executeCommand('octave.workspace.rename', find(r, 'rn_c'));
+      check('workspace edit: rename onto an existing variable is refused', /already exists/.test(String(msg)) && /already exists/.test(asked[asked.length - 1].bad) && (await probe('rn_c')) === '5' && (await probe('rn_b')) === '1  2  3', String(msg));
+      answer('while');
+      msg = await vscode.commands.executeCommand('octave.workspace.rename', find(r, 'rn_c'));
+      check('workspace edit: rename to a keyword is refused', /keyword/.test(String(msg)) && /keyword/.test(asked[asked.length - 1].bad) && (await probe('exist("rn_c")')) === '1', String(msg));
+      check('workspace edit: Command Window echoed the rename', /rn_c = rn_a; clear rn_a/.test(api.session.terminalText()));
+
+      answer(undefined);
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      check('workspace edit: edit prefills the value (row vector)', asked[asked.length - 1].value === '[1 2 3]', JSON.stringify(asked[asked.length - 1]));
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_txt'));
+      check('workspace edit: edit prefills char row', asked[asked.length - 1].value === '"hello"', JSON.stringify(asked[asked.length - 1]));
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_big'));
+      check('workspace edit: no prefill for big matrices', asked[asked.length - 1].value === '', JSON.stringify(asked[asked.length - 1]));
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_h'));
+      check('workspace edit: edit prefills function handle', asked[asked.length - 1].value === '@(x) x + 1', JSON.stringify(asked[asked.length - 1]));
+
+      answer('[4 5 6] * 2;');
+      msg = await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      r = await roots2(x => find(x, 'rn_b')?.value === '[8 10 12]');
+      check('workspace edit: edit value runs the expression', !!r && msg === undefined, JSON.stringify(find(r, 'rn_b')));
+      answer('"new text"');
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_txt'));
+      r = await roots2(x => find(x, 'rn_txt')?.value === '"new text"');
+      check('workspace edit: edit char value', !!r);
+
+      answer('no_such_function_xyz(1)');
+      msg = await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      check('workspace edit: invalid expression reports the error and keeps the value', /error: /.test(String(msg)) && (await probe('rn_b')) === '8  10  12', String(msg));
+      answer('1 +* 2');
+      msg = await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      check('workspace edit: parse error keeps the value', /error: /.test(String(msg)) && (await probe('rn_b')) === '8  10  12', String(msg));
+      check('workspace edit: session still works after errors', api.session.state === 'idle' && (await probe('1+1')) === '2', api.session.state);
+
+      // Sort
+      await api.session.execute('clear all; s_b = 1; s_A = [1 2 3; 4 5 6]; s_c = "abcde"; s_d = {1}; s_e = true;');
+      const order = async (key: string | undefined, desc = false) => {
+        await cfg.update('workspace.sort', key, vscode.ConfigurationTarget.Global);
+        await vscode.commands.executeCommand(desc ? 'octave.workspace.sortDescending' : 'octave.workspace.sortAscending');
+        const rr = await roots2(x => x.length === 5);
+        return rr?.map(v => v.name).join(',');
+      };
+      check('workspace sort: name', (await order('name')) === 's_A,s_b,s_c,s_d,s_e');
+      check('workspace sort: name, descending', (await order('name', true)) === 's_e,s_d,s_c,s_b,s_A');
+      { const o = await order('class'); check('workspace sort: class', o === 's_d,s_c,s_A,s_b,s_e', o); }
+      { const o = await order('size'); check('workspace sort: size', o === 's_b,s_d,s_e,s_c,s_A', o); }
+      check('workspace sort: Octave order (none)', (await order('none')) === (await roots2(x => x.length === 5))?.map(v => v.name).join(','));
+      await vscode.commands.executeCommand('octave.workspace.sort.name');
+      await sleep(300);
+      check('workspace sort: command writes the setting', vscode.workspace.getConfiguration('octave.workspace').get('sort') === 'name');
+      await cfg.update('workspace.sort', undefined, vscode.ConfigurationTarget.Global);
+      await cfg.update('workspace.sortDescending', undefined, vscode.ConfigurationTarget.Global);
+      await api.session.execute('clear all');
+
+      // Edit / rename while stopped in the debugger (variables of the current frame)
+      vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+      vscode.debug.addBreakpoints([bp(helperUri, 4)]);
+      await sleep(500);
+      await vscode.window.showTextDocument(demoUri);
+      const nEv = events.length;
+      void vscode.commands.executeCommand('octave.runFile');
+      await stoppedAfter(nEv);
+      const dsw = await waitFor(() => vscode.debug.activeDebugSession?.type === 'octave' && vscode.debug.activeDebugSession);
+      await vscode.commands.executeCommand('octave.workspace.focus');  // starting the debugger switches the side bar away
+      const rd = await roots2(x => !!find(x, 'scale'));
+      check('workspace edit: debugger frame variables shown', !!dsw && !!rd && !find(rd, 'b'), JSON.stringify(rd?.map(v => v.name)));
+      if (dsw && rd) {
+        answer('scale_new');
+        await vscode.commands.executeCommand('octave.workspace.rename', find(rd, 'scale'));
+        let rf = await roots2(x => !!find(x, 'scale_new'));
+        check('workspace edit: rename in the debug frame', !!rf && !find(rf, 'scale') && find(rf, 'scale_new')?.value === '2', JSON.stringify(rf?.map(v => `${v.name}=${v.value}`)));
+        answer('9');
+        await vscode.commands.executeCommand('octave.workspace.edit', find(rf, 'scale_new'));
+        rf = await roots2(x => find(x, 'scale_new')?.value === '9');
+        check('workspace edit: edit value in the debug frame', !!rf && api.session.state === 'debug', api.session.state);
+        answer('nope_xyz');
+        msg = await vscode.commands.executeCommand('octave.workspace.edit', find(rf, 'scale_new'));
+        check('workspace edit: error at the debugger prompt keeps debugging', /error: /.test(String(msg)) && api.session.state === 'debug', `${msg} ${api.session.state}`);
+        const endedW = new Promise<void>(res => { const d = vscode.debug.onDidTerminateDebugSession(() => { d.dispose(); res(); }); });
+        await vscode.debug.stopDebugging(dsw);
+        await timeout(endedW, 10000);
+        await waitFor(() => api.session.state === 'idle', 5000);
+      }
+      vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+      api.workspace.testInput = undefined;
+      await api.session.execute('clear all');
     }
 
     // ---------------- MCP server ----------------
