@@ -3,14 +3,15 @@
 //   OPEN   edit/open: open this file in the editor
 //   INPUT  input/yes_or_no/pause: Octave now waits for a line on stdin
 //   CLEAR  clc/home: clear the Command Window (on a pipe, Octave's own clc prints nothing)
+//   OPENVAR  openvar: open this variable (expression) in the variable viewer
 // Records look like char(29) KIND char(31) <value> char(30) and may be split across output chunks.
 // No VS Code dependency, so it is unit-tested directly.
 
-export type ControlKind = 'OPEN' | 'INPUT' | 'CLEAR';
+export type ControlKind = 'OPEN' | 'INPUT' | 'CLEAR' | 'OPENVAR';
 /** `at`: offset in the returned text where the record was (output before it comes first). */
 export interface ControlRecord { kind: ControlKind; value: string; at: number; }
 
-const KINDS: ControlKind[] = ['OPEN', 'INPUT', 'CLEAR'];
+const KINDS: ControlKind[] = ['OPEN', 'INPUT', 'CLEAR', 'OPENVAR'];
 const STARTS = KINDS.map(k => `\x1d${k}\x1f`);
 const END = '\x1e';
 

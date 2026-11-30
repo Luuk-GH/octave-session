@@ -116,6 +116,12 @@
         "icon": "$(clear-all)"
       },
       {
+        "command": "octave.workspace.open",
+        "title": "Open Variable",
+        "category": "Octave",
+        "icon": "$(table)"
+      },
+      {
         "command": "octave.workspace.show",
         "title": "Show in Command Window",
         "category": "Octave",
@@ -204,6 +210,11 @@
       ],
       "view/item/context": [
         {
+          "command": "octave.workspace.open",
+          "when": "view == octave.workspace",
+          "group": "1_show@0"
+        },
+        {
           "command": "octave.workspace.show",
           "when": "view == octave.workspace",
           "group": "inline@1"
@@ -257,6 +268,10 @@
         {
           "command": "octave.commandWindow.clear",
           "when": "octave.used"
+        },
+        {
+          "command": "octave.workspace.open",
+          "when": "octave.used"
         }
       ]
     },
@@ -280,6 +295,17 @@
         "command": "octave.workspace.delete",
         "key": "delete",
         "when": "focusedView == octave.workspace"
+      },
+      {
+        "command": "octave.workspace.open",
+        "key": "ctrl+d",
+        "mac": "cmd+d",
+        "when": "focusedView == octave.workspace"
+      },
+      {
+        "command": "octave.workspace.open",
+        "key": "enter",
+        "when": "focusedView == octave.workspace && !inputFocus"
       }
     ],
     "configuration": {
@@ -450,11 +476,11 @@
   "scripts": {
     "compile": "npm run typecheck && node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/commandWindow/webview",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/commandWindow/webview && tsc --noEmit -p src/variableViewer/webview",
     "package": "node scripts/vsix-readme.mjs && vsce package --no-rewrite-relative-links --readme-path dist/README.vsix.md",
     "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production",
     "smoke": "esbuild scripts/smoke.ts --bundle --platform=node --target=node20 --outfile=dist/smoke.js --log-level=warning && node scripts/run-detached.mjs dist/smoke.js",
-    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js",
+    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js && esbuild scripts/variableViewer.test.ts --bundle --platform=node --outfile=dist/variableViewer.test.js --log-level=warning && node dist/variableViewer.test.js",
     "test:integration": "node esbuild.mjs && esbuild scripts/integration.test.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/integration.test.js --log-level=warning && node scripts/run-integration.mjs",
     "test:prompts": "esbuild scripts/prompts.test.ts --bundle --platform=node --target=node20 --outfile=dist/prompts.test.js --log-level=warning && node scripts/run-detached.mjs dist/prompts.test.js",
     "smoke:debug": "esbuild scripts/debug-smoke.ts --bundle --platform=node --target=node20 --outfile=dist/debug-smoke.js --log-level=warning && node scripts/run-detached.mjs dist/debug-smoke.js",

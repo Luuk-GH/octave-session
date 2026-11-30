@@ -374,6 +374,193 @@ end
 end
 `,
 
+  // The variable viewer (src/variableViewer): what an expression is (META, with the first block of data so a
+  // viewer opens with one query), and blocks of its data. Numbers travel as base64 of the float64 bytes
+  // (base64_encode is ~100x faster than sprintf("%.17g") and keeps NaN/Inf/-0 exact); int64/uint64 as decimal
+  // text since doubles cannot hold them; cell/struct elements as short summaries.
+  '__vsc_view__.m': String.raw`function __vsc_view__(expr, mode, a, b)
+  % VS Code: describe EXPR (mode "meta"; A, B = first block size for numbers / cells) or print
+  % blocks of it (mode "block"; A = page, the linear index over dims 3 and up; B rows = [r0 r1 c0 c1]).
+  root = regexp(expr, '^[A-Za-z]\w*', 'match', 'once');
+  if (isempty(root) || !evalin("caller", sprintf("exist('%s', 'var')", root)))
+    printf("%sMISSING%s%s", char(29), char(31), char(30));
+    return;
+  end
+  try
+    v = evalin("caller", expr);
+  catch err
+    % Caught here so "dbstop if error" doesn't stop inside this helper.
+    printf("%sERR%s%s%s", char(29), char(31), clean(err.message), char(30));
+    return;
+  end
+  try
+    if (strcmp(mode, "meta"))
+      meta(v, a, b);
+    else
+      blocks(v, a, b);
+    end
+  catch err
+    printf("%sERR%s%s%s", char(29), char(31), clean(err.message), char(30));
+  end
+end
+
+function meta(v, a, b)
+  sz = size(v);
+  cls = class(v);
+  sp = issparse(v);
+  nz = 0;
+  if (sp)
+    nz = nnz(v);
+  end
+  if (isstruct(v) && isscalar(v))
+    kind = "struct";
+  elseif (isnumeric(v) || islogical(v) || (ischar(v) && !(ndims(v) == 2 && rows(v) <= 1)))
+    kind = "grid";
+    if (sp && numel(v) > 1e7)
+      kind = "list";  % huge sparse: (row, column, value) of the nonzeros
+    end
+  elseif (iscell(v) || isstruct(v))
+    kind = "cells";
+  else
+    kind = "text";
+  end
+  printf("%sMETA%s%s%s%s%s%s%s%d%s%d%s%d%s", char(29), char(31), kind, char(31), cls, char(31), dims(sz), ...
+         char(31), (isnumeric(v) && !isreal(v)), char(31), sp, char(31), nz, char(30));
+  switch (kind)
+    case "text"
+      printf("%sTEXT%s%s%s", char(29), char(31), clean(text(v)), char(30));
+    case "struct"
+      f = fieldnames(v);
+      for i = 1:min(numel(f), 5000)
+        e = v.(f{i});
+        printf("%sF%s%s%s%s%s%s%s%s%s", char(29), char(31), f{i}, char(31), dims(size(e)), char(31), class(e), ...
+               char(31), summary(e), char(30));
+      end
+    case {"grid", "list"}
+      if (strcmp(kind, "list"))
+        sz = [nz 3];
+      end
+      if (all(sz > 0))
+        blocks(v, 1, [1 min(sz(1), a(1)) 1 min(sz(2), a(2))]);
+      end
+    case "cells"
+      if (all(sz > 0))
+        blocks(v, 1, [1 min(sz(1), b(1)) 1 min(sz(2), b(2))]);
+      end
+  end
+end
+
+function blocks(v, page, B)
+  if (issparse(v) && numel(v) > 1e7)
+    [i, j, x] = find(v);
+    v = [i, j, x];
+  end
+  two = ndims(v) == 2;  % sparse matrices only take two subscripts
+  for k = 1:rows(B)
+    r = B(k,1):B(k,2);
+    c = B(k,3):B(k,4);
+    if (two)
+      x = v(r, c);
+    else
+      x = v(r, c, page);
+    end
+    head = sprintf("%d%s%d%s%d%s%d%s%d", page, char(31), B(k,1), char(31), B(k,3), char(31), numel(r), char(31), numel(c));
+    if (iscell(x) || isstruct(x))
+      s = cell(1, numel(x));
+      for n = 1:numel(x)
+        if (iscell(x))
+          s{n} = summary(x{n});
+        else
+          s{n} = summary(x(n));
+        end
+      end
+      printf("%sS%s%s%s%s%s", char(29), char(31), head, char(31), strjoin(s, char(31)), char(30));
+    elseif (isa(x, "int64"))
+      printf("%sD%s%s%s%s%s", char(29), char(31), head, char(31), sprintf("%d,", x), char(30));
+    elseif (isa(x, "uint64"))
+      printf("%sD%s%s%s%s%s", char(29), char(31), head, char(31), sprintf("%u,", x), char(30));
+    else
+      x = double(full(x));
+      im = "";
+      if (!isreal(x))
+        im = base64_encode(imag(x(:)));
+      end
+      printf("%sB%s%s%s%s%s%s%s", char(29), char(31), head, char(31), base64_encode(real(x(:))), char(31), im, char(30));
+    end
+  end
+end
+
+function s = dims(sz)
+  s = sprintf("%dx", sz);
+  s = s(1:end-1);
+end
+
+function s = summary(e)
+  if (ischar(e) && ndims(e) == 2 && rows(e) <= 1)
+    if (numel(e) > 80)
+      s = ['"' e(1:80) '..."'];
+    else
+      s = ['"' e '"'];
+    end
+  elseif ((isnumeric(e) || islogical(e)) && isempty(e))
+    s = sprintf("[](%s)", dims(size(e)));
+  elseif ((isnumeric(e) || islogical(e)) && isscalar(e))
+    s = num2str(e);
+  elseif ((isnumeric(e) || islogical(e)) && ndims(e) == 2 && numel(e) <= 10 && !issparse(e))
+    s = mat2str(e, 5);
+  elseif (is_function_handle(e))
+    s = func2str(e);
+  elseif (isstruct(e) && isscalar(e))
+    s = sprintf("1x1 struct (%d fields)", numel(fieldnames(e)));
+  else
+    s = sprintf("%s %s", dims(size(e)), class(e));
+  end
+  s = clean(strrep(s, "\n", " "));
+  if (numel(s) > 200)
+    s = [s(1:200) "..."];
+  end
+end
+
+function s = text(v)
+  if (ischar(v) && rows(v) <= 1)
+    s = v;  % a string: shown as is (newlines kept)
+    return;
+  end
+  try
+    s = evalc("disp(v)");
+  catch
+    s = sprintf("%s %s", dims(size(v)), class(v));
+  end
+  if (numel(s) > 2e6)
+    s = [s(1:2e6) "\n..."];
+  end
+end
+
+function s = clean(s)
+  s(s == char(29) | s == char(30) | s == char(31) | s == "\r") = [];  % record separators
+end
+`,
+
+  // openvar: MATLAB's command to open a variable in the Variables editor; here the OPENVAR record (taken out of
+  // the output by the extension) opens the variable viewer.
+  'openvar.m': String.raw`function openvar (name)
+  % -*- texinfo -*-
+  % @deftypefn {} {} openvar (@var{name})
+  % Open the variable @var{name} (or an expression such as s.data) in the VS Code variable viewer.
+  % @end deftypefn
+  if (nargin != 1 || ! ischar (name))
+    print_usage ();
+  end
+  name = strtrim (name);
+  root = regexp (name, '^[A-Za-z]\w*', 'match', 'once');
+  if (isempty (root) || ! evalin ("caller", sprintf ("exist ('%s', 'var')", root)))
+    error ("openvar: '%s' is not a variable", name);
+  end
+  printf ("%sOPENVAR%s%s%s", char (29), char (31), name, char (30));
+  fflush (stdout);
+end
+`,
+
   // Variables of the calling frame, children of an expression, or the expression itself.
   '__vsc_vars__.m': String.raw`function __vsc_vars__(expr, mode)
   % VS Code: describe variables as records (name, value, type, child expression, child count).

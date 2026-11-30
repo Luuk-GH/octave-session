@@ -42,6 +42,12 @@ export class SessionManager implements vscode.Disposable {
   private readonly promptEmitter = new vscode.EventEmitter<{ kind: 'ready' | 'more' | 'debug'; hidden: boolean }>();
   private readonly outputEmitter = new vscode.EventEmitter<{ text: string; stream: 'out' | 'err' }>();
   private readonly exitEmitter = new vscode.EventEmitter<void>();
+  private readonly stateEmitter = new vscode.EventEmitter<OctaveState>();
+  /** The process state changed (hidden queries do not make it busy). */
+  readonly onDidChangeState = this.stateEmitter.event;
+  private readonly openVarEmitter = new vscode.EventEmitter<string>();
+  /** `openvar NAME` was run in Octave: show NAME in the variable viewer. */
+  readonly onDidRequestOpenVariable = this.openVarEmitter.event;
   /** Octave showed a prompt; `hidden` is true after a query. */
   readonly onDidPrompt = this.promptEmitter.event;
   /** Visible output (not query output). */
@@ -61,7 +67,7 @@ export class SessionManager implements vscode.Disposable {
     // The extension loads in every window (for the MCP server); only show the item where Octave is used.
     const reveal = (d: vscode.TextDocument) => { if (d.languageId === 'octave') { this.revealUi(); } };
     vscode.workspace.textDocuments.forEach(reveal);
-    this.disposables.push(this.status, this.promptEmitter, this.outputEmitter, this.exitEmitter,
+    this.disposables.push(this.status, this.promptEmitter, this.outputEmitter, this.exitEmitter, this.stateEmitter, this.openVarEmitter,
       vscode.workspace.onDidOpenTextDocument(reveal),
       // A saved function may have a new signature or help text.
       vscode.workspace.onDidSaveTextDocument(d => { if (/\.m$/i.test(d.fileName)) { this.helpCache.clear(); } }),
@@ -193,6 +199,17 @@ export class SessionManager implements vscode.Disposable {
     const r = await withTimeout(proc.query(`__vsc_complete__(${octaveLiteral(prefix)});`, { background: true }), timeoutMs);
     if (!r || r.kind === 'cancelled') { return undefined; }
     return parseRecords(r.out).filter(f => f.length === 2).map(([k, n]) => [n, k as CompletionKind]);
+  }
+
+  /**
+   * A hidden query that never starts Octave and never waits behind a running command: undefined when there is
+   * no session, Octave is busy (or more commands are queued), the query was skipped, or it timed out.
+   */
+  async backgroundQuery(line: string, timeoutMs = 5000): Promise<QueryResult | undefined> {
+    const proc = this.proc;
+    if (!proc || (proc.state !== 'idle' && proc.state !== 'debug')) { return undefined; }
+    const r = await withTimeout(proc.query(line, { background: true }), timeoutMs);
+    return r && r.kind !== 'cancelled' ? r : undefined;
   }
 
   /** Usage forms and a short description of a function from Octave's help, cached per Octave process. */
@@ -431,6 +448,7 @@ export class SessionManager implements vscode.Disposable {
     // edit/open in Octave ask (through a record in the output) for files to open in the editor.
     proc.on('open', file => { if (this.proc === proc) { void this.openInEditor(file); } });
     proc.on('clear', () => { if (this.proc === proc) { this.forViews(v => v.clearScreen()); } });
+    proc.on('openvar', expr => { if (this.proc === proc) { this.openVarEmitter.fire(expr); } });
     proc.on('input', source => {
       if (this.proc !== proc) { return; }
       this.forViews(v => v.requestInput(source));
@@ -514,6 +532,7 @@ export class SessionManager implements vscode.Disposable {
   private onState(proc: OctaveProcess, s: OctaveState): void {
     if (this.proc !== proc) { return; }
     this.updateStatus(s);
+    this.stateEmitter.fire(s);
     void vscode.commands.executeCommand('setContext', 'octave.busy', s === 'busy' || s === 'input');
     if (s === 'busy') {
       this.forViews(v => v.setBusy());

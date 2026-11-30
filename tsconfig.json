@@ -13,5 +13,5 @@
     "rootDir": "."
   },
   "include": ["src/**/*.ts", "scripts/**/*.ts"],
-  "exclude": ["src/commandWindow/webview/**"]
+  "exclude": ["src/commandWindow/webview/**", "src/variableViewer/webview/**"]
 }

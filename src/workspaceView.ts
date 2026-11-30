@@ -73,6 +73,9 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<WorkspaceVar>,
     this.updateMessage();
   }
 
+  /** The focused/selected entry, for keybindings (which pass no arguments). */
+  get selected(): WorkspaceVar | undefined { return this.view?.selection[0]; }
+
   /** The workspace may have changed: reload soon if the view is visible, otherwise when it is shown. */
   invalidate(): void {
     this.dirty = true;

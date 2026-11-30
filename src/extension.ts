@@ -6,6 +6,7 @@ import { registerCompletion } from './language/completion';
 import { registerLanguageFeatures } from './language/providers';
 import { McpHandle, registerMcp } from './mcp';
 import { sectionAt } from './sections';
+import { registerVariableViewer, VariableViewers } from './variableViewer/viewer';
 import { registerWorkspaceView, WorkspaceProvider } from './workspaceView';
 import { ReportedError, SessionManager } from './session';
 
@@ -13,6 +14,7 @@ let session: SessionManager | undefined;
 
 export interface OctaveExtensionApi {
   session: SessionManager; mcp: McpHandle; workspace: WorkspaceProvider; commandWindow: CommandWindowProvider;
+  viewers: VariableViewers;
 }
 
 export function activate(context: vscode.ExtensionContext): OctaveExtensionApi {
@@ -42,9 +44,10 @@ export function activate(context: vscode.ExtensionContext): OctaveExtensionApi {
   registerLanguageFeatures(context);
   registerCompletion(context, s);
   const workspace = registerWorkspaceView(context, s);
+  const viewers = registerVariableViewer(context, s, log, workspace);
   checkMatlabAssociation(context);
   const mcp = registerMcp(context, s, log);
-  return { session: s, mcp, workspace, commandWindow };
+  return { session: s, mcp, workspace, commandWindow, viewers };
 }
 
 /**
