@@ -14,9 +14,11 @@ fs.rmSync(resultFile, { force: true });
 
 const codeExe = process.env.VSCODE_EXE
   ?? path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe');
+// --tests=dist/other.test.js runs another test module (e.g. the flood benchmark) the same way.
+const tests = process.argv.find(a => a.startsWith('--tests='))?.slice(8) ?? path.join('dist', 'integration.test.js');
 const args = [
   `--extensionDevelopmentPath=${root}`,
-  `--extensionTestsPath=${path.join(root, 'dist', 'integration.test.js')}`,
+  `--extensionTestsPath=${path.resolve(root, tests)}`,
   `--user-data-dir=${path.join(base, 'user-data')}`,
   `--extensions-dir=${path.join(base, 'extensions')}`,
   '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', '--new-window',

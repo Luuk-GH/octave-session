@@ -29,6 +29,11 @@ export interface TerminalHost {
   onUsage?(name: string): Promise<string[] | undefined>;
 }
 
+/** Writes are collected and passed to the terminal at most this often (a flood is a few large writes, not thousands). */
+const WRITE_BATCH_MS = 16;
+/** Output written before the terminal opened is kept up to about this many characters. */
+const PENDING_MAX = 1_000_000;
+
 /** Above this many candidates, Tab asks before listing them (like bash). */
 const LIST_ASK_THRESHOLD = 100;
 
@@ -57,6 +62,12 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
   private stdinMode = false;    // the line editor answers input()/yes_or_no/pause instead of running a command
   private opened = false;
   private pendingWrites: string[] = [];
+  private pendingChars = 0;
+  private batch = '';           // writes not passed to the terminal yet
+  private batchTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastFlush = -Infinity;
+  private skipping = false;     // Ctrl+C while busy: stdout is dropped until the prompt returns
+  private skipped = 0;
   private columns = 80;
   private pendingList: string[] | undefined;  // candidates waiting for the "Display all N possibilities?" answer
   private recent = '';
@@ -76,7 +87,12 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
 
   handleInput(data: string): void {
     if (!this.inputEnabled || (this.stdinMode && data === '\x03')) {
-      if (data === '\x03') { this.host.onInterrupt(); return; }
+      if (data === '\x03') {
+        // A flood ends on screen at once; what Octave printed before it saw the interrupt is counted, not shown.
+        if (!this.inputEnabled) { this.skipping = true; }
+        this.host.onInterrupt();
+        return;
+      }
       this.typeahead += data;
       return;
     }
@@ -88,6 +104,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
   /** Print Octave output. Keeps any half-typed input line intact below the output. */
   writeOutput(text: string, stream: 'out' | 'err'): void {
     if (!text) { return; }
+    if (this.skipping && stream === 'out') { this.skipped += text.split('\n').length - 1; return; }
     let body = text;
     if (stream === 'err') {
       body = text.split(/(?<=\n)/).filter(seg => {
@@ -130,6 +147,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
   showPrompt(kind: 'ready' | 'more' | 'debug'): void {
     const base = kind === 'more' ? this.basePrompt : kind === 'debug' ? DEBUG_PROMPT : PROMPT;
     const text = kind === 'more' ? MORE_PROMPT : base;
+    this.endSkip();
     if (this.inputEnabled && this.promptText === text) { return; }  // already showing it (e.g. after a hidden query)
     this.ensureNewline();
     this.basePrompt = base;
@@ -152,6 +170,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
 
   /** The running command reads a line (input() etc.): the line editor answers it, after Octave's own prompt. */
   requestInput(_source: string): void {
+    this.endSkip();
     this.promptText = this.partialLine.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
     this.atLineStart = !this.promptText;
     this.inputEnabled = true;
@@ -188,6 +207,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
 
   /** Forget the input state (used after the Octave process has gone away). */
   resetInput(): void {
+    this.endSkip();
     this.inputEnabled = false;
     this.stdinMode = false;
     this.basePrompt = PROMPT;
@@ -195,6 +215,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
   }
 
   dispose(): void {
+    if (this.batchTimer) { clearTimeout(this.batchTimer); }
     this.closeEmitter.fire();
     this.writeEmitter.dispose();
     this.closeEmitter.dispose();
@@ -387,7 +408,34 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
 
   private write(s: string): void {
     this.recent = (this.recent + s).slice(-16000);
-    if (this.opened) { this.writeEmitter.fire(s); } else { this.pendingWrites.push(s); }
+    if (!this.opened) {
+      this.pendingWrites.push(s);
+      this.pendingChars += s.length;
+      while (this.pendingChars > PENDING_MAX && this.pendingWrites.length > 1) { this.pendingChars -= this.pendingWrites.shift()!.length; }
+      return;
+    }
+    this.batch += s;
+    if (this.batchTimer) { return; }
+    const wait = WRITE_BATCH_MS - (Date.now() - this.lastFlush);
+    if (wait <= 0) { this.flushWrites(); } else { this.batchTimer = setTimeout(() => this.flushWrites(), wait); }
+  }
+
+  private flushWrites(): void {
+    if (this.batchTimer) { clearTimeout(this.batchTimer); this.batchTimer = undefined; }
+    if (!this.batch) { return; }
+    this.lastFlush = Date.now();
+    const s = this.batch;
+    this.batch = '';
+    this.writeEmitter.fire(s);
+  }
+
+  /** The prompt is back after Ctrl+C: say how much output was skipped. */
+  private endSkip(): void {
+    if (!this.skipping) { return; }
+    this.skipping = false;
+    const n = this.skipped;
+    this.skipped = 0;
+    if (n) { this.info(`… ${n.toLocaleString('en-US')} lines of output skipped after Ctrl+C`); }
   }
 
   /** The last ~16 KB written to the terminal, without escape sequences (for tests and diagnostics). */

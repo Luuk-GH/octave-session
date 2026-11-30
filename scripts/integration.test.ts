@@ -17,6 +17,11 @@ function check(name: string, ok: boolean, detail = ''): void {
   results.push(line);
   console.log(line);
 }
+/** A measurement, not a check (kept in the result file). */
+function log(line: string): void {
+  results.push(`INFO  ${line}`);
+  console.log(line);
+}
 function timeout<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
   return Promise.race([p, sleep(ms).then(() => 'timeout' as const)]);
 }
@@ -1126,6 +1131,65 @@ export async function run(): Promise<void> {
       await cw.test({ kind: 'clickStop' });
       s = await until(x => x.mode === 'ready', 8000);
       check('command window: Stop while waiting for input', s?.mode === 'ready' && (await probe('exist("zz_never")')) === '0');
+
+      // Output floods: drawn per frame in chunks, one command keeps its last 10,000 lines, Stop ends a flood at once.
+      {
+        type Tail = import('../src/commandWindow/protocol').Tail;
+        const tail = async (): Promise<Tail> => ((await cw.test({ kind: 'tail', chars: 400 }, 30000)) as Tail | undefined)
+          ?? { tail: '', marker: '', head: '', blockLines: -1, collapsed: false, skipped: '', mode: 'exited', input: '', nodes: -1, queued: -1, errorTail: '', draws: 0, drawMs: 0, drawMax: 0 };
+        const tailUntil = async (f: (t: Tail) => boolean, ms: number): Promise<Tail | undefined> => {
+          const end = Date.now() + ms;
+          while (Date.now() < end) { const t = await tail(); if (f(t)) { return t; } await sleep(100); }
+          return undefined;
+        };
+        const ping = async () => { const t0 = Date.now(); await cw.test({ kind: 'ping' }, 30000); return Date.now() - t0; };
+        await vscode.commands.executeCommand('octave.commandWindow.clear');
+        await tailUntil(x => x.nodes < 3, 5000);
+
+        // 20,000 lines, then a warning and an error: all on screen quickly, capped, colours right.
+        let t0 = Date.now();
+        await type('for zz_k = 1:20000, disp(zz_k), end, warning("zz flood warn"); error("zz after flood")');
+        await key('Enter');
+        let ft = await tailUntil(x => x.mode === 'ready' && /error: zz after flood/.test(x.errorTail), 30000);
+        check('flood: 20,000 lines on screen within 30 s', !!ft, `${Date.now() - t0} ms`);
+        log(`flood: 20,000 lines + error on screen after ${Date.now() - t0} ms; ${ft?.nodes} elements`);
+        const dropped = Number(/… ([\d,]+) earlier lines not shown/.exec(ft?.marker ?? '')?.[1].replace(/,/g, '') ?? NaN);
+        check('flood: cap note counts the dropped lines', dropped >= 10000 && dropped < 10200 && [1, 2].includes(dropped + (ft?.blockLines ?? 0) - 20000),
+          `${ft?.marker} / kept ${ft?.blockLines}`);
+        check('flood: first kept line follows the dropped ones', (ft?.head ?? '').startsWith(`${dropped + 1}\n`), JSON.stringify(ft?.head.slice(0, 20)));
+        check('flood: last line present', /\n20000\nwarning: zz flood warn\nerror: zz after flood\n?$/.test(ft?.tail ?? ''), JSON.stringify(ft?.tail.slice(-80)));
+        check('flood: error after a flood is red, the warning is not', !!ft && /error: zz after flood/.test(ft.errorTail) && !/zz flood warn/.test(ft.errorTail),
+          JSON.stringify(ft?.errorTail.slice(-80)));
+        check('flood: long output collapses (chunked)', ft?.collapsed === true);
+        check('flood: DOM stays small (chunks, not lines)', (ft?.nodes ?? 1e9) < 500, String(ft?.nodes));
+
+        // Lines stay contiguous across chunk boundaries (no blank line between chunks; copy uses the same text).
+        await vscode.commands.executeCommand('octave.commandWindow.clear');
+        s = await submit('for zz_k = 1:450, disp(zz_k), end', x => x.mode === 'ready' && /\n450\n?/.test(x.text));
+        check('flood: chunk boundaries keep lines contiguous', /\n199\n200\n201\n/.test(s?.text ?? '') && /\n399\n400\n401\n/.test(s?.text ?? ''),
+          JSON.stringify((s?.text ?? '').slice(0, 80)));
+
+        // The webview answers while output floods, and Stop ends an endless print loop at once.
+        await vscode.commands.executeCommand('octave.commandWindow.clear');
+        await type(`while true, printf("endless flood line with some padding text\\n"); end`);
+        await key('Enter');
+        await tailUntil(x => x.mode === 'busy' && x.tail.includes('endless'), 10000);
+        let worst = 0;
+        for (let i = 0; i < 10; i++) { worst = Math.max(worst, await ping()); await sleep(100); }
+        check('flood: webview answers within 1 s during a flood', worst < 1000, `${worst} ms`);
+        log(`flood: slowest webview round trip during a flood ${worst} ms`);
+        t0 = Date.now();
+        await cw.test({ kind: 'clickStop' });
+        ft = await tailUntil(x => x.mode === 'ready', 10000);
+        check('flood: Stop returns the prompt within 10 s', !!ft, `${Date.now() - t0} ms`);
+        log(`flood: prompt ${Date.now() - t0} ms after Stop`);
+        check('flood: Stop shows how many lines it skipped', /… [\d,]+ lines of output skipped after Stop/.test(ft?.skipped ?? ''), JSON.stringify(ft?.skipped));
+        await sleep(1000);
+        const ft2 = await tail();
+        check('flood: no output arrives after the prompt', ft2.tail === ft?.tail && ft2.mode === 'ready', JSON.stringify(ft2.tail.slice(-60)));
+        s = await submit('zz_after = 1+1', x => x.mode === 'ready' && /zz_after = 2/.test(x.text));
+        check('flood: commands run normally after Stop', /zz_after = 2/.test(s?.text ?? ''));
+      }
 
       // Commands from the editor and the raw terminal show up here too.
       await vscode.window.showTextDocument(vscode.Uri.file(path.join(testDir, 'sections_demo.m')));

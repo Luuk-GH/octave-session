@@ -12,6 +12,7 @@ import { completionPrefix, hoverWord } from '../../language/signatures';
 import type { CompletionItem, FromWebview, HelpResult, InputMode, PathChoice, Snapshot, TestAction, ToWebview, WebviewSettings } from '../protocol';
 import { helpDom } from './helpView';
 import { createHistoryPopup } from './historyPopup';
+import { createOutput } from './output';
 import { pathArgument, splitTypedPath } from './pathArgs';
 import { createSignatureBox } from './signatureBox';
 
@@ -26,15 +27,7 @@ const sigEl = document.getElementById('sigbox')!;
 const inputRowEl = document.getElementById('inputRow')!;
 const testHooks = document.body.dataset.testHooks === 'true';
 
-/** Output blocks longer than this many lines are collapsed once their command finishes (collapseLongOutput). */
-const COLLAPSE_LINES = 40;
 let settings: WebviewSettings = { collapseLongOutput: true, historyPopup: true };
-/** Oldest blocks are dropped beyond this many. */
-const MAX_BLOCKS = 1000;
-/** "called from" frames of the extension's own helpers. */
-const HELPER_FRAME = /^\s+__vsc_\w+__ at line \d+(?: column \d+)?\r?\n?/gm;
-const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
-const CLEAR_SCREEN = /\x1b\[2J|\x1bc|\f/;
 
 let mode: InputMode = 'exited';
 let inputSource: string | undefined;
@@ -82,178 +75,9 @@ function highlightedCode(code: string): DocumentFragment {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Output area
+// Output area (see output.ts)
 
-interface Block { el: HTMLElement; out: HTMLElement; lines: number; done: boolean; }
-let afterStop = false;   // the previous stderr line was the debugger's "stopped in ..." line
-let current: Block | undefined;
-
-function stickToBottom(): boolean {
-  return outputEl.scrollHeight - outputEl.scrollTop - outputEl.clientHeight < 40;
-}
-function scrollDown(stick: boolean): void { if (stick) { outputEl.scrollTop = outputEl.scrollHeight; } }
-
-function newBlock(): Block {
-  finishBlock();
-  const el = document.createElement('div');
-  el.className = 'block';
-  const out = document.createElement('pre');
-  out.className = 'out';
-  el.append(out);
-  outputEl.append(el);
-  while (outputEl.childElementCount > MAX_BLOCKS) { outputEl.firstElementChild!.remove(); }
-  current = { el, out, lines: 0, done: false };
-  return current;
-}
-
-function block(): Block { return current && !current.done ? current : newBlock(); }
-
-/** Collapse a finished block whose output is long (setting collapseLongOutput); a button shows it all again. */
-function finishBlock(): void {
-  const b = current;
-  if (!b || b.done) { return; }
-  b.done = true;
-  if (!settings.collapseLongOutput) { return; }
-  const lines = b.out.textContent!.split('\n').length - (b.out.textContent!.endsWith('\n') ? 1 : 0);
-  if (lines <= COLLAPSE_LINES) { return; }
-  b.el.classList.add('collapsible', 'collapsed');
-  const btn = document.createElement('button');
-  btn.className = 'toggle';
-  const label = () => { btn.textContent = b.el.classList.contains('collapsed') ? `▸ Show all ${lines} lines` : '▴ Collapse output'; };
-  label();
-  btn.addEventListener('click', () => { b.el.classList.toggle('collapsed'); label(); });
-  b.el.append(btn);
-}
-
-function echo(text: string, prompt: string): void {
-  const stick = true;
-  const b = newBlock();
-  const cmd = document.createElement('div');
-  cmd.className = 'cmd';
-  const p = document.createElement('span');
-  p.className = 'cmd-prompt';
-  p.textContent = prompt ? prompt + ' ' : '';
-  const code = document.createElement('span');
-  code.className = 'cmd-code';
-  code.append(highlightedCode(text));
-  cmd.append(p, code);
-  b.el.insertBefore(cmd, b.out);
-  scrollDown(stick);
-}
-
-function output(text: string, stream: 'out' | 'err'): void {
-  const stick = stickToBottom();
-  const cls = CLEAR_SCREEN.exec(text);
-  if (cls) {   // clc
-    clearOutput();
-    text = text.slice(cls.index + cls[0].length);
-  }
-  text = text.replace(ANSI, '').replace(/\r\n/g, '\n').replace(/\r/g, '');
-  if (stream === 'err') { text = text.replace(HELPER_FRAME, ''); }
-  if (!text) { return; }
-  const b = block();
-  if (stream === 'err') {
-    // Errors in red, warnings in yellow, the debugger's location ("stopped in ..." + "N: code") dim, line by line.
-    for (const seg of text.split(/(?<=\n)/)) {
-      const span = document.createElement('span');
-      const isStop = /^stopped in /.test(seg);
-      const isCodeLine = afterStop && /^\d+: /.test(seg);
-      afterStop = isStop;
-      span.className = isStop || isCodeLine ? 'dbg' : /^\s*warning:/.test(seg) ? 'warn' : 'err';
-      span.append(linkify(seg, true));
-      b.out.append(span);
-    }
-  } else {
-    b.out.append(linkify(text, false));
-  }
-  scrollDown(stick);
-}
-
-function stdinEcho(text: string): void {
-  const span = document.createElement('span');
-  span.className = 'stdin';
-  span.textContent = text + '\n';
-  block().out.append(span);
-  scrollDown(true);
-}
-
-function info(text: string): void {
-  finishBlock();
-  const div = document.createElement('div');
-  div.className = 'info';
-  div.textContent = text;
-  outputEl.append(div);
-  current = undefined;
-  scrollDown(true);
-}
-
-function clearOutput(): void {
-  outputEl.textContent = '';
-  current = undefined;
-}
-
-// ---- file:line links ----
-
-const WIN_PATH = String.raw`[A-Za-z]:[\\/][^\s"'<>|*?\[\]]*?\.m`;
-const WIN_PATH_SPACES = String.raw`[A-Za-z]:[\\/][^"'<>|*?\[\]\n]*?\.m`;
-const LINK_PATTERNS: { re: RegExp; make: (m: RegExpExecArray) => { file?: string; func?: string; line?: number; start: number; end: number } }[] = [
-  // parse error near line 3 of file C:\x\y.m
-  { re: new RegExp(String.raw`line (\d+)(?:, column \d+)? of file (${WIN_PATH_SPACES})`, 'g'),
-    make: m => ({ file: m[2], line: +m[1], start: m.index, end: m.index + m[0].length }) },
-  // stopped in f at line 3 [C:\x\y.m]
-  { re: new RegExp(String.raw`at line (\d+) \[(${WIN_PATH_SPACES})\s*\]`, 'g'),
-    make: m => ({ file: m[2], line: +m[1], start: m.index, end: m.index + m[0].length }) },
-  // 'f' is a function from the file C:\Program Files\...\f.m
-  { re: new RegExp(String.raw`from the file (${WIN_PATH_SPACES})$`, 'gm'),
-    make: m => ({ file: m[1], start: m.index + m[0].length - m[1].length, end: m.index + m[0].length }) },
-  // any C:\path\file.m (optionally :line)
-  { re: new RegExp(String.raw`(${WIN_PATH})(?::(\d+))?`, 'g'),
-    make: m => ({ file: m[1], line: m[2] ? +m[2] : undefined, start: m.index, end: m.index + m[0].length }) },
-  // /unix/path/file.m (optionally :line)
-  { re: /(?<![\w.])(\/[^\s"'<>|*?:]+\.m)(?::(\d+))?/g,
-    make: m => ({ file: m[1], line: m[2] ? +m[2] : undefined, start: m.index, end: m.index + m[0].length }) },
-];
-// "called from" frame of an error:   myfun at line 12 column 5
-const FRAME = /^(\s+)([A-Za-z_][\w.>@\/-]*) at line (\d+)(?: column \d+)?$/gm;
-
-function linkify(text: string, isErr: boolean): DocumentFragment {
-  type Hit = { file?: string; func?: string; line?: number; start: number; end: number };
-  const hits: Hit[] = [];
-  for (const p of LINK_PATTERNS) {
-    p.re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = p.re.exec(text))) {
-      const h = p.make(m);
-      if (!hits.some(o => h.start < o.end && o.start < h.end)) { hits.push(h); }
-    }
-  }
-  if (isErr) {
-    FRAME.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = FRAME.exec(text))) {
-      const start = m.index + m[1].length;
-      const h = { func: m[2], line: +m[3], start, end: m.index + m[0].length };
-      if (!hits.some(o => h.start < o.end && o.start < h.end)) { hits.push(h); }
-    }
-  }
-  hits.sort((a, b) => a.start - b.start);
-  const frag = document.createDocumentFragment();
-  let pos = 0;
-  for (const h of hits) {
-    if (h.start > pos) { frag.append(text.slice(pos, h.start)); }
-    const a = document.createElement('a');
-    a.className = 'link';
-    a.textContent = text.slice(h.start, h.end);
-    a.title = h.file ? `Open ${h.file}${h.line ? ` at line ${h.line}` : ''}` : `Open ${h.func}${h.line ? ` at line ${h.line}` : ''}`;
-    if (h.file) { a.dataset.file = h.file; }
-    if (h.func) { a.dataset.func = h.func; }
-    if (h.line) { a.dataset.line = String(h.line); }
-    frag.append(a);
-    pos = h.end;
-  }
-  if (pos < text.length) { frag.append(text.slice(pos)); }
-  return frag;
-}
+const output = createOutput(outputEl, { settings: () => settings, mode: () => mode, highlight: highlightedCode });
 
 outputEl.addEventListener('click', e => {
   const a = (e.target as HTMLElement).closest('a.link') as HTMLAnchorElement | null;
@@ -434,7 +258,7 @@ function submit(view: EditorView): boolean {
   return true;
 }
 
-const stop = () => { post({ type: 'stop' }); return true; };
+const stop = () => { output.stop(); post({ type: 'stop' }); return true; };
 
 /** Esc: close the completion list, else the signature box, else clear the line. */
 function escapeKey(v: EditorView): boolean {
@@ -552,7 +376,7 @@ function setMode(m: InputMode, source?: string): void {
   const wasRunning = mode === 'busy' || mode === 'input';
   mode = m;
   inputSource = source;
-  if (m === 'ready' || m === 'debug' || m === 'exited') { finishBlock(); }
+  output.modeChanged(m);
   promptEl.textContent = m === 'debug' ? 'K>>' : m === 'more' ? '' : m === 'input' ? '›' : '>>';
   promptEl.className = `mode-${m}`;
   document.body.dataset.mode = m;
@@ -581,12 +405,14 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
   const m = e.data;
   switch (m.type) {
     case 'config': settings = m.settings; break;   // applies to output blocks finished from now on
-    case 'echo': echo(m.text, m.prompt); break;
-    case 'output': output(m.text, m.stream); break;
-    case 'info': info(m.text); break;
-    case 'echoInput': stdinEcho(m.text); break;
+    case 'echo': output.echo(m.text, m.prompt); break;
+    case 'output': output.queueOutput(m.text, m.stream); break;
+    case 'trimmed': output.trimmed(m.lines); break;
+    case 'skipped': output.skipped(m.lines); break;
+    case 'info': output.info(m.text); break;
+    case 'echoInput': output.stdinEcho(m.text); break;
     case 'mode': setMode(m.mode, m.source); break;
-    case 'clear': clearOutput(); break;
+    case 'clear': output.clear(); break;
     case 'history': history = [...m.entries]; break;
     case 'focus': editor.focus(); break;
     case 'completions': case 'help': case 'pathCompletions': {
@@ -661,6 +487,8 @@ async function runTest(id: number, a: TestAction): Promise<void> {
       result = r ? helpDom(r, post).textContent : null;
       break;
     }
+    case 'ping': break;
+    case 'tail': result = output.tail(a.chars, mode, editor.state.doc.toString()); break;
   }
   post({ type: 'testResult', id, result });
 }

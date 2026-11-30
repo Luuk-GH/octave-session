@@ -54,6 +54,13 @@ pre.out {
   word-break: break-word;
 }
 pre.out:empty { display: none; }
+/* Output comes in chunks of 200 lines (output.ts): full ones are skipped by layout and paint while out of view.
+   The size estimate is only used before a chunk was ever laid out ("auto" remembers the real one). */
+pre.out > .chunk.full {
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(200 * 1em * var(--cw-line-height));
+}
+pre.out > .dropped { user-select: none; }
 .err { color: var(--cw-error); }
 .warn { color: var(--cw-warning); }
 .dbg { color: var(--cw-dim); }

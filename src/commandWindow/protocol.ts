@@ -41,6 +41,8 @@ export type ToWebview =
   | { type: 'config'; settings: WebviewSettings }
   | { type: 'echo'; text: string; prompt: string }
   | { type: 'output'; text: string; stream: 'out' | 'err' }
+  | { type: 'trimmed'; lines: number }    // replay: this many earlier lines of the command's output were dropped
+  | { type: 'skipped'; lines: number }    // Stop: this many lines of output were skipped until the prompt
   | { type: 'info'; text: string }
   | { type: 'mode'; mode: InputMode; source?: string }
   | { type: 'echoInput'; text: string }
@@ -78,7 +80,26 @@ export type TestAction =
   | { kind: 'toggleCollapse'; index: number }
   | { kind: 'clickStop' }
   | { kind: 'hoverShow'; word: string }
-  | { kind: 'hover'; word: string };
+  | { kind: 'hover'; word: string }
+  | { kind: 'ping' }                       // round trip only: how quickly the webview answers
+  | { kind: 'tail'; chars: number };      // cheap look at the end of the output (flood tests): a Tail
+
+/** What a tail test action reports (no innerText of the whole output, which is slow after a flood). */
+export interface Tail {
+  tail: string;            // last characters of the last block's output
+  marker: string;          // the block's "… N earlier lines not shown" text, if any
+  head: string;            // first characters of the last block's (kept) output
+  blockLines: number;      // lines of output the last block keeps
+  collapsed: boolean;      // whether the last block is collapsed
+  skipped: string;         // text of the last "lines skipped" note, if any
+  mode: InputMode;
+  input: string;
+  nodes: number;           // DOM elements in the output area
+  heap?: number;           // used JS heap (bytes), where the browser reports it
+  queued: number;          // output characters waiting for the next frame
+  errorTail: string;       // last characters of error-styled text
+  draws: number; drawMs: number; drawMax: number;   // frame drawing since the last tail
+}
 
 /** Keys the test hooks can press (run through the input line's keymaps, as real keys are). */
 export type TestKey = 'Enter' | 'Shift-Enter' | 'ArrowUp' | 'ArrowDown' | 'Escape' | 'Tab' | 'Ctrl-Space' | 'Shift-ArrowUp'

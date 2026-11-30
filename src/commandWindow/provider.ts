@@ -4,12 +4,15 @@ import { ConsoleView } from '../consoleView';
 import { CommandWindowReveal, SessionManager } from '../session';
 import { openDocumentation } from '../language/editorHover';
 import { listPathChoices } from './pathCompletion';
+import { OutputBatcher, ReplayLog } from './outputBatcher';
 import { FromWebview, HelpResult, InputMode, TestAction, ToWebview, WebviewSettings } from './protocol';
 
 const HISTORY_KEY = 'octave.commandWindow.history';
 const HISTORY_MAX = 1000;
 /** Rendered messages kept for replay when the webview is (re)created: about this many characters. */
 const REPLAY_CHARS = 2_000_000;
+/** Output chunks are collected and posted together at most this often. */
+const OUTPUT_BATCH_MS = 16;
 
 /**
  * The HTML Command Window: a webview in the bottom panel that shows the shared session (same process and
@@ -21,8 +24,8 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
 
   private view: vscode.WebviewView | undefined;
   private ready = false;
-  private replay: ToWebview[] = [];
-  private replayChars = 0;
+  private readonly replay = new ReplayLog(REPLAY_CHARS);
+  private readonly batcher = new OutputBatcher(p => this.record({ type: 'output', text: p.text, stream: p.stream }), OUTPUT_BATCH_MS);
   private mode: InputMode = 'exited';
   private source: string | undefined;
   private basePrompt = '>>';   // 'K>>' while stopped in the debugger
@@ -42,7 +45,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
     session.registerCommandWindow(this);
   }
 
-  dispose(): void { this.disposables.forEach(d => d.dispose()); }
+  dispose(): void { this.batcher.dispose(); this.disposables.forEach(d => d.dispose()); }
 
   // ---------- vscode.WebviewViewProvider ----------
 
@@ -82,7 +85,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
     this.record({ type: 'echo', text: display, prompt });
   }
 
-  writeOutput(text: string, stream: 'out' | 'err'): void { this.record({ type: 'output', text, stream }); }
+  writeOutput(text: string, stream: 'out' | 'err'): void { this.batcher.push(text, stream); }
 
   showPrompt(kind: 'ready' | 'more' | 'debug'): void {
     if (kind !== 'more') { this.basePrompt = kind === 'debug' ? 'K>>' : '>>'; }
@@ -105,8 +108,8 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
 
   /** Clear the output area (the session and its workspace are not touched). */
   clear(): void {
-    this.replay = [];
-    this.replayChars = 0;
+    this.batcher.clear();
+    this.replay.reset();
     this.post({ type: 'clear' });
   }
 
@@ -128,22 +131,21 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
   // ---------- internals ----------
 
   private setMode(mode: InputMode, source?: string): void {
+    // After Stop: the prompt is back, say how much output was skipped (the webview adds what it dropped itself).
+    if (mode !== 'busy' && this.batcher.isSkipping) { this.record({ type: 'skipped', lines: this.batcher.endSkip() }); }
     this.mode = mode;
     this.source = source;
     this.post({ type: 'mode', mode, source });
   }
 
   private record(msg: ToWebview): void {
+    if (msg.type !== 'output') { this.batcher.flush(); }   // output collected so far comes first
     this.replay.push(msg);
-    this.replayChars += 'text' in msg ? msg.text.length : 0;
-    while (this.replayChars > REPLAY_CHARS && this.replay.length > 1) {
-      const old = this.replay.shift()!;
-      this.replayChars -= 'text' in old ? old.text.length : 0;
-    }
     this.post(msg);
   }
 
   private post(msg: ToWebview): void {
+    if (msg.type !== 'output' && msg.type !== 'test') { this.batcher.flush(); }
     if (this.view && this.ready) { void this.view.webview.postMessage(msg); }
   }
 
@@ -163,7 +165,8 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
           this.ready = true;
           this.post({ type: 'config', settings: webviewSettings() });
           this.post({ type: 'history', entries: this.history });
-          for (const r of this.replay) { this.post(r); }
+          this.batcher.flush();   // into the replay first; posting below must not add to the list it walks
+          for (const r of [...this.replay.messages]) { this.post(r); }
           this.post({ type: 'mode', mode: this.mode, source: this.source });
           break;
         case 'submit':
@@ -171,6 +174,8 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
           await this.session.submitFromWindow(m.code, this);
           break;
         case 'stop':
+          // A flood ends on screen at once: drop what was not sent yet, and what still arrives until the prompt.
+          if (this.mode === 'busy') { this.batcher.skipUntilPrompt(); }
           await this.session.interrupt();
           break;
         case 'completePaths': {
