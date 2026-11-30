@@ -31,3 +31,15 @@ export function sectionAt(lines: readonly string[], line: number): Section {
   const title = isMarker(start) ? lines[start].replace(SECTION_MARKER, '').trim() : '';
   return { start, end, title, index };
 }
+
+/** Line of the next section's marker (or its first line), or undefined when the cursor is in the last section. */
+export function nextSectionLine(lines: readonly string[], line: number): number | undefined {
+  const end = sectionAt(lines, line).end;
+  return end + 1 < lines.length ? end + 1 : undefined;
+}
+
+/** First line of the section before the one containing `line`, or undefined in the first section. */
+export function previousSectionLine(lines: readonly string[], line: number): number | undefined {
+  const start = sectionAt(lines, line).start;
+  return start > 0 ? sectionAt(lines, start - 1).start : undefined;
+}

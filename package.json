@@ -77,6 +77,36 @@
         "category": "Octave"
       },
       {
+        "command": "octave.runSectionAndAdvance",
+        "title": "Run Section and Advance",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.nextSection",
+        "title": "Go to Next Section",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.previousSection",
+        "title": "Go to Previous Section",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.addFolderToPath",
+        "title": "Add Folder to Octave Path",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.addFolderAndSubfoldersToPath",
+        "title": "Add Folder and Subfolders to Octave Path",
+        "category": "Octave"
+      },
+      {
+        "command": "octave.cdToFolder",
+        "title": "Change Octave Current Folder Here",
+        "category": "Octave"
+      },
+      {
         "command": "octave.interrupt",
         "title": "Interrupt",
         "category": "Octave",
@@ -156,6 +186,16 @@
           "command": "octave.runFile",
           "when": "editorLangId == octave",
           "group": "navigation@0"
+        },
+        {
+          "command": "octave.runSection",
+          "when": "editorLangId == octave",
+          "group": "navigation@1"
+        },
+        {
+          "command": "octave.runSectionAndAdvance",
+          "when": "editorLangId == octave",
+          "group": "navigation@2"
         }
       ],
       "editor/context": [
@@ -168,6 +208,11 @@
           "command": "octave.runSection",
           "when": "editorLangId == octave",
           "group": "octave@2"
+        },
+        {
+          "command": "octave.runSectionAndAdvance",
+          "when": "editorLangId == octave",
+          "group": "octave@3"
         }
       ],
       "view/title": [
@@ -257,6 +302,39 @@
         {
           "command": "octave.commandWindow.clear",
           "when": "octave.used"
+        },
+        {
+          "command": "octave.addFolderToPath",
+          "when": "false"
+        },
+        {
+          "command": "octave.addFolderAndSubfoldersToPath",
+          "when": "false"
+        },
+        {
+          "command": "octave.cdToFolder",
+          "when": "false"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "octave.explorer",
+          "when": "explorerResourceIsFolder && isWorkspaceTrusted",
+          "group": "octave@1"
+        }
+      ],
+      "octave.explorer": [
+        {
+          "command": "octave.addFolderToPath",
+          "group": "1_path@1"
+        },
+        {
+          "command": "octave.addFolderAndSubfoldersToPath",
+          "group": "1_path@2"
+        },
+        {
+          "command": "octave.cdToFolder",
+          "group": "2_cd@1"
         }
       ]
     },
@@ -275,6 +353,27 @@
         "command": "octave.runSection",
         "key": "ctrl+enter",
         "when": "editorTextFocus && editorLangId == octave && !suggestWidgetVisible"
+      },
+      {
+        "command": "octave.runSectionAndAdvance",
+        "key": "ctrl+shift+enter",
+        "mac": "cmd+shift+enter",
+        "when": "editorTextFocus && editorLangId == octave && !suggestWidgetVisible"
+      },
+      {
+        "command": "octave.nextSection",
+        "key": "ctrl+down",
+        "when": "editorTextFocus && editorLangId == octave && !suggestWidgetVisible && !parameterHintsVisible"
+      },
+      {
+        "command": "octave.previousSection",
+        "key": "ctrl+up",
+        "when": "editorTextFocus && editorLangId == octave && !suggestWidgetVisible && !parameterHintsVisible"
+      },
+      {
+        "command": "editor.debug.action.runToCursor",
+        "key": "ctrl+f10",
+        "when": "editorTextFocus && editorLangId == octave && inDebugMode && debugState == 'stopped'"
       },
       {
         "command": "octave.workspace.delete",
@@ -445,7 +544,13 @@
           "contextualTitle": "Octave"
         }
       ]
-    }
+    },
+    "submenus": [
+      {
+        "id": "octave.explorer",
+        "label": "Octave"
+      }
+    ]
   },
   "scripts": {
     "compile": "npm run typecheck && node esbuild.mjs",

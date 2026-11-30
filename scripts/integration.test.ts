@@ -6,6 +6,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { OctaveExtensionApi } from '../src/extension';
 
+const EOL = '\n';
+const fwd = (p: string) => p.split(path.sep).join('/');
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const results: string[] = [];
 let failures = 0;
@@ -48,6 +50,41 @@ export async function run(): Promise<void> {
     await vscode.commands.executeCommand('octave.runSection');
     check('Run Section: only the cursor section ran', (await probe('total')) === '10', await probe('total'));
     check('Run Section: earlier sections not run', (await probe('exist("a")')) === '0');
+
+
+    // Run Section and Advance, section navigation (sections_demo.m: markers on lines 4, 8, 15; 0-based 3, 7, 14)
+    await api.session.execute('clear all; a = 1;');
+    demo.selection = new vscode.Selection(4, 0, 4, 0);
+    await vscode.commands.executeCommand('octave.runSectionAndAdvance');
+    check('Run Section and Advance: section ran', (await probe('b')) === '2', await probe('b'));
+    check('Run Section and Advance: cursor on the next section', demo.selection.active.line === 7 && demo.selection.active.character === 0, String(demo.selection.active.line));
+    check('Run Section and Advance: next section not run yet', (await probe('exist("total")')) === '0');
+    demo.selection = new vscode.Selection(16, 0, 16, 0);
+    await api.session.execute('clear x');
+    await vscode.commands.executeCommand('octave.runSectionAndAdvance');
+    check('Run Section and Advance: last section runs, cursor stays', (await probe('exist("x")')) === '1' && demo.selection.active.line === 16, `${demo.selection.active.line}`);
+    demo.selection = new vscode.Selection(0, 0, 0, 0);
+    const gotoLines: number[] = [];
+    for (const c of ['octave.nextSection', 'octave.nextSection', 'octave.nextSection', 'octave.previousSection', 'octave.previousSection', 'octave.previousSection', 'octave.previousSection']) {
+      await vscode.commands.executeCommand(c);
+      gotoLines.push(demo.selection.active.line);
+    }
+    check('section navigation: next/previous', JSON.stringify(gotoLines) === '[3,7,14,7,3,0,0]', JSON.stringify(gotoLines));
+
+    // Explorer folder commands (paths with an apostrophe test the quoting)
+    const dirA = path.join(fs.realpathSync.native(os.tmpdir()), `octave-it-dir-${process.pid}`, "it o'dir");
+    const dirSub = path.join(dirA, 'sub');
+    fs.mkdirSync(dirSub, { recursive: true });
+    fs.writeFileSync(path.join(dirA, 'zz_itfn_a.m'), 'function r = zz_itfn_a()' + EOL + ' r = 1;' + EOL + 'end' + EOL);
+    fs.writeFileSync(path.join(dirSub, 'zz_itfn_b.m'), 'function r = zz_itfn_b()' + EOL + ' r = 2;' + EOL + 'end' + EOL);
+    await vscode.commands.executeCommand('octave.addFolderToPath', vscode.Uri.file(dirA));
+    check('Explorer: Add Folder to Octave Path', (await probe('exist("zz_itfn_a")')) === '2' && (await probe('exist("zz_itfn_b")')) === '0');
+    await vscode.commands.executeCommand('octave.addFolderAndSubfoldersToPath', vscode.Uri.file(dirA));
+    check('Explorer: Add Folder and Subfolders', (await probe('exist("zz_itfn_b")')) === '2');
+    await vscode.commands.executeCommand('octave.cdToFolder', vscode.Uri.file(dirSub));
+    check('Explorer: Change Current Folder Here', fwd(await probe('pwd()')).toLowerCase() === fwd(dirSub).toLowerCase(), await probe('pwd()'));
+    await api.session.execute(`cd("${fwd(testDir)}"); rmpath(genpath("${fwd(dirA)}"))`);
+    fs.rmSync(path.dirname(dirA), { recursive: true, force: true });
 
     // Run Selection: single line
     await api.session.execute('a = 10;');
@@ -211,6 +248,36 @@ export async function run(): Promise<void> {
     await vscode.window.showTextDocument(demoUri);
     await timeout(Promise.resolve(vscode.commands.executeCommand('octave.runFile')), 30000);
     check('debugger: no stop without breakpoints', !events.slice(n).some(e => e.event === 'stopped') && (await probe('total')) === '42', await probe('total'));
+
+    // Run to Cursor: VS Code adds a temporary breakpoint (setBreakpoints while stopped), continues, then removes it
+    vscode.debug.addBreakpoints([bp(demoUri, 3)]);
+    await sleep(1000);
+    const rtcEditor = await vscode.window.showTextDocument(demoUri);
+    n = events.length;
+    void vscode.commands.executeCommand('octave.runFile');
+    ev = await stoppedAfter(n);
+    check('run to cursor: first stop at the breakpoint', !!ev && ev.body?.reason === 'breakpoint');
+    const rtcDs = await waitFor(() => vscode.debug.activeDebugSession?.type === 'octave' && vscode.debug.activeDebugSession);
+    if (rtcDs) {
+      rtcEditor.selection = new vscode.Selection(9, 0, 9, 0);   // "a = a + k;" in the loop (line 10)
+      n = events.length;
+      await vscode.commands.executeCommand('editor.debug.action.runToCursor');
+      ev = await stoppedAfter(n);
+      const st = await rtcDs.customRequest('stackTrace', { threadId: 1 });
+      check('run to cursor: stops at the cursor line', !!ev && st.stackFrames[0]?.name === 'debug_demo' && st.stackFrames[0]?.line === 10, `${JSON.stringify(ev?.body)} ${JSON.stringify(st.stackFrames[0])}`);
+      check('run to cursor: a = 1 so far', (await probe('a')) === '1', await probe('a'));
+      await sleep(1000);
+      check('run to cursor: temporary breakpoint removed', !api.session.breakpoints.has(demoUri.fsPath, 10) && api.session.breakpoints.has(demoUri.fsPath, 3));
+      // Continue must now run to the end instead of stopping in the loop again
+      const rtcEnded = new Promise<void>(res => { const d = vscode.debug.onDidTerminateDebugSession(() => { d.dispose(); res(); }); });
+      n = events.length;
+      await rtcDs.customRequest('continue', { threadId: 1 });
+      check('run to cursor: continue finishes the run', (await timeout(rtcEnded, 15000)) !== 'timeout' && !events.slice(n).some(e => e.event === 'stopped'));
+    } else {
+      check('run to cursor: debug session attached', false);
+    }
+    vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+    await waitFor(() => api.session.state === 'idle', 8000);
 
     // An edited and saved file runs its new content right away
     const staleUri = vscode.Uri.file(path.join(testDir, 'it_stale_tmp.m'));
