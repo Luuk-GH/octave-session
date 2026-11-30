@@ -82,7 +82,8 @@ export type TestAction =
   | { kind: 'hoverShow'; word: string }
   | { kind: 'hover'; word: string }
   | { kind: 'ping' }                       // round trip only: how quickly the webview answers
-  | { kind: 'tail'; chars: number };      // cheap look at the end of the output (flood tests): a Tail
+  | { kind: 'tail'; chars: number }       // cheap look at the end of the output (flood tests): a Tail
+  | { kind: 'copyText' };                 // select the whole output and return what a copy would get
 
 /** What a tail test action reports (no innerText of the whole output, which is slow after a flood). */
 export interface Tail {

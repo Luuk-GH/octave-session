@@ -327,7 +327,23 @@ export function createOutput(outputEl: HTMLElement, host: OutputHost) {
     return r;
   }
 
-  return { queueOutput, flush, echo, stdinEcho, info: (t: string) => { info(t); }, trimmed, clear, stop, skipped, modeChanged, tail };
+  /** Test hooks: innerText leaves out chunks that content-visibility skips (out of view), so they are shown first. */
+  function fullText(): string {
+    outputEl.classList.add('show-all');
+    try { return outputEl.innerText; } finally { outputEl.classList.remove('show-all'); }
+  }
+
+  /** Test hook: what copying the whole output would put on the clipboard (selection serialization). */
+  function copyText(): string {
+    const sel = window.getSelection()!;
+    sel.selectAllChildren(outputEl);
+    const text = sel.toString();
+    sel.removeAllRanges();
+    return text;
+  }
+
+  return { queueOutput, flush, echo, stdinEcho, info: (t: string) => { info(t); }, trimmed, clear, stop, skipped, modeChanged, tail,
+    fullText, copyText };
 }
 
 function appendTo(el: HTMLElement, content: DocumentFragment | string): void {

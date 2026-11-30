@@ -489,6 +489,7 @@ async function runTest(id: number, a: TestAction): Promise<void> {
     }
     case 'ping': break;
     case 'tail': result = output.tail(a.chars, mode, editor.state.doc.toString()); break;
+    case 'copyText': result = output.copyText(); break;
   }
   post({ type: 'testResult', id, result });
 }
@@ -501,7 +502,7 @@ function snapshot(): Snapshot {
   editor.contentDOM.querySelectorAll('.cm-line span').forEach(s => s.classList.forEach(c => classes.add(c)));
   const sig = signatureBox.state();
   return {
-    text: outputEl.innerText,
+    text: output.fullText(),
     errorText: [...outputEl.querySelectorAll('.err')].map(e => e.textContent).join(''),
     mode,
     prompt: promptEl.textContent ?? '',

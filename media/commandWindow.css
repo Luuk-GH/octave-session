@@ -61,6 +61,7 @@ pre.out > .chunk.full {
   contain-intrinsic-size: auto calc(200 * 1em * var(--cw-line-height));
 }
 pre.out > .dropped { user-select: none; }
+#output.show-all pre.out > .chunk.full { content-visibility: visible; }   /* test hooks only */
 .err { color: var(--cw-error); }
 .warn { color: var(--cw-warning); }
 .dbg { color: var(--cw-dim); }

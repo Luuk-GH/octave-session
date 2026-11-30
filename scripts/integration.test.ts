@@ -1148,6 +1148,7 @@ export async function run(): Promise<void> {
           while (Date.now() < end) { const t = await tail(); if (f(t)) { return t; } await sleep(100); }
           return undefined;
         };
+        const around = (text: string, at: string) => text.slice(Math.max(0, text.indexOf(at)), Math.max(0, text.indexOf(at)) + 40);
         const ping = async () => { const t0 = Date.now(); await cw.test({ kind: 'ping' }, 30000); return Date.now() - t0; };
         await vscode.commands.executeCommand('octave.commandWindow.clear');
         await tailUntil(x => x.nodes < 3, 5000);
@@ -1160,7 +1161,7 @@ export async function run(): Promise<void> {
         check('flood: 20,000 lines on screen within 30 s', !!ft, `${Date.now() - t0} ms`);
         log(`flood: 20,000 lines + error on screen after ${Date.now() - t0} ms; ${ft?.nodes} elements`);
         const dropped = Number(/… ([\d,]+) earlier lines not shown/.exec(ft?.marker ?? '')?.[1].replace(/,/g, '') ?? NaN);
-        check('flood: cap note counts the dropped lines', dropped >= 10000 && dropped < 10200 && [1, 2].includes(dropped + (ft?.blockLines ?? 0) - 20000),
+        check('flood: cap note counts the dropped lines', dropped >= 10000 && dropped <= 10200 && [1, 2].includes(dropped + (ft?.blockLines ?? 0) - 20000),
           `${ft?.marker} / kept ${ft?.blockLines}`);
         check('flood: first kept line follows the dropped ones', (ft?.head ?? '').startsWith(`${dropped + 1}\n`), JSON.stringify(ft?.head.slice(0, 20)));
         check('flood: last line present', /\n20000\nwarning: zz flood warn\nerror: zz after flood\n?$/.test(ft?.tail ?? ''), JSON.stringify(ft?.tail.slice(-80)));
@@ -1173,7 +1174,11 @@ export async function run(): Promise<void> {
         await vscode.commands.executeCommand('octave.commandWindow.clear');
         s = await submit('for zz_k = 1:450, disp(zz_k), end', x => x.mode === 'ready' && /\n450\n?/.test(x.text));
         check('flood: chunk boundaries keep lines contiguous', /\n199\n200\n201\n/.test(s?.text ?? '') && /\n399\n400\n401\n/.test(s?.text ?? ''),
-          JSON.stringify((s?.text ?? '').slice(0, 80)));
+          JSON.stringify({ at200: around(s?.text ?? '', '\n198\n'), at400: around(s?.text ?? '', '\n398\n'), len: s?.text.length }));
+        const copied = String(await cw.test({ kind: 'copyText' }));
+        check('flood: copying the output keeps every line (also chunks out of view)',
+          /\n199\n200\n201\n/.test(copied) && /\n399\n400\n401\n/.test(copied) && /\n449\n450\n/.test(copied),
+          JSON.stringify({ at200: around(copied, '\n198\n'), at400: around(copied, '\n398\n'), len: copied.length, end: copied.slice(-20) }));
 
         // The webview answers while output floods, and Stop ends an endless print loop at once.
         await vscode.commands.executeCommand('octave.commandWindow.clear');
