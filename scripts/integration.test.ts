@@ -778,7 +778,8 @@ export async function run(): Promise<void> {
         while (Date.now() < end) { s = await snap(); if (s && f(s)) { return s; } await sleep(150); }
         return s;
       };
-      const clearInput = async () => { for (let i = 0; i < 3 && (await snap())?.input; i++) { await key('Escape'); } };
+      // Esc closes a pop-up (completion, history, signature box) first, then clears the line.
+      const clearInput = async () => { for (let i = 0; i < 5 && (await snap())?.input; i++) { await key('Escape'); } };
       const submit = async (code: string, settle: (s: any) => boolean = s => s.mode === 'ready') => {
         await type(code);
         await key('Enter');
@@ -857,7 +858,9 @@ export async function run(): Promise<void> {
       await until(x => x.mode === 'ready' && x.input === '');
       check('command window: multi-line input runs', (await probe('zz_s')) === '10', await probe('zz_s'));
 
-      // History: Up/Down filtered by the typed prefix.
+      // History with octave.commandWindow.historyPopup = false: Up/Down recall on the line, filtered by the typed prefix.
+      await cfg.update('commandWindow.historyPopup', false, vscode.ConfigurationTarget.Global);
+      await sleep(400);
       await type('zz_c');
       await key('ArrowUp');
       s = await snap();
@@ -870,6 +873,103 @@ export async function run(): Promise<void> {
       await key('ArrowUp');
       s = await snap();
       check('command window: prefix filter skips other commands', s?.input === 'disp(1:3)', JSON.stringify(s?.input));
+      check('command window: no history pop-up with historyPopup = false', s?.historyPopup?.length === 0, JSON.stringify(s?.historyPopup));
+      await clearInput();
+      await cfg.update('commandWindow.historyPopup', undefined, vscode.ConfigurationTarget.Global);
+      await sleep(400);
+
+      // Command History pop-up (default): Up lists earlier commands that start with what is typed.
+      const hp = `zz_h${Date.now() % 100000}`;   // unique per run: the history is kept across runs
+      for (const c of [`${hp}a = 1`, `${hp}b = 2`, `${hp}b = 2`, `${hp}c = 3`]) { await submit(c, x => x.mode === 'ready' && x.input === ''); }
+      await type(hp);
+      await key('ArrowUp');
+      s = await snap();
+      check('history pop-up: Up lists matching commands, repeats once as 2x, newest selected',
+        JSON.stringify(s?.historyPopup) === JSON.stringify([`${hp}a = 1`, `2x ${hp}b = 2`, `${hp}c = 3`])
+        && JSON.stringify(s?.historySelected) === JSON.stringify([`${hp}c = 3`]) && s?.input === hp,
+        JSON.stringify({ rows: s?.historyPopup, sel: s?.historySelected, input: s?.input }));
+      await type('b');
+      s = await snap();
+      check('history pop-up: typing right after Up narrows the list', JSON.stringify(s?.historyPopup) === JSON.stringify([`2x ${hp}b = 2`]) && s?.input === `${hp}b`,
+        JSON.stringify({ rows: s?.historyPopup, input: s?.input }));
+      await key('Escape');
+      s = await snap();
+      check('history pop-up: Esc closes it and keeps the line', s?.historyPopup?.length === 0 && s?.input === `${hp}b`, JSON.stringify({ rows: s?.historyPopup, input: s?.input }));
+      await clearInput();
+
+      // Shift+Up selects several; Enter runs them in order, each as its own command.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      await key('Shift-ArrowUp');
+      s = await snap();
+      check('history pop-up: Shift+Up selects several', JSON.stringify(s?.historySelected) === JSON.stringify([`${hp}a = 1`, `${hp}b = 2`]), JSON.stringify(s?.historySelected));
+      await api.session.query(`clear ${hp}a ${hp}b`);
+      await key('Enter');
+      s = await until(x => x.mode === 'ready' && x.text.lastIndexOf(`>> ${hp}b = 2`) > x.text.lastIndexOf(`>> ${hp}c = 3`) && x.text.lastIndexOf(`>> ${hp}a = 1`) > x.text.lastIndexOf(`>> ${hp}c = 3`), 15000);
+      const ia = s?.text.lastIndexOf(`>> ${hp}a = 1`) ?? -1, ib = s?.text.lastIndexOf(`>> ${hp}b = 2`) ?? -1;
+      check('history pop-up: Enter runs the selected commands in order', ia >= 0 && ib > ia && s?.input === '' && s?.historyPopup?.length === 0, `${ia} ${ib} ${JSON.stringify(s?.input)}`);
+      check('history pop-up: the commands ran in the session', (await probe(`${hp}a + 10*${hp}b`)) === '21', await probe(`${hp}a + 10*${hp}b`));
+
+      // Right puts the selection on the line; Left too, with the cursor at the start.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      s = await snap();
+      const pick = s?.historySelected?.[0];
+      await key('ArrowRight');
+      s = await snap();
+      check('history pop-up: Right puts the selected command on the line', !!pick && s?.input === pick && s?.cursor === pick.length && s?.historyPopup?.length === 0,
+        JSON.stringify({ pick, input: s?.input, cursor: s?.cursor }));
+      await clearInput();
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowLeft');
+      s = await snap();
+      check('history pop-up: Left puts it on the line with the cursor at the start', s?.input === `${hp}b = 2` && s?.cursor === 0, JSON.stringify({ input: s?.input, cursor: s?.cursor }));
+      await clearInput();
+      // After moving with Up/Down, typing edits the selected command on the line.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      await type('0');
+      s = await snap();
+      check('history pop-up: typing after moving edits the command on the line', s?.input === `${hp}a = 10` && s?.historyPopup?.length === 0, JSON.stringify({ input: s?.input, rows: s?.historyPopup }));
+      await clearInput();
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      await key('Backspace');
+      s = await snap();
+      check('history pop-up: Backspace after moving edits the command', s?.input === `${hp}a = ` && s?.historyPopup?.length === 0, JSON.stringify(s?.input));
+      await clearInput();
+      // Down past the newest row closes it; a double-click runs a row.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowDown');
+      s = await snap();
+      check('history pop-up: Down past the newest closes it', s?.historyPopup?.length === 0 && s?.input === hp, JSON.stringify({ rows: s?.historyPopup, input: s?.input }));
+      await key('ArrowUp');
+      s = await snap();
+      const cRow = (s?.historyPopup ?? []).lastIndexOf(`${hp}c = 3`);
+      await api.session.query(`clear ${hp}c`);
+      await cw.test({ kind: 'historyClick', index: cRow, double: true });
+      await until(x => x.mode === 'ready' && x.historyPopup.length === 0, 8000);
+      await sleep(500);
+      check('history pop-up: double-click runs the command', cRow >= 0 && (await probe(`${hp}c`)) === '3', `${cRow} ${await probe(`exist("${hp}c")`)}`);
+      // A multi-line command shows as one row.
+      await type(`${hp}m = 1;`);
+      await key('Shift-Enter');
+      await type(`${hp}m = ${hp}m + 1;`);
+      await key('Enter');
+      await until(x => x.mode === 'ready' && x.input === '');
+      await type(`${hp}m`);
+      await key('ArrowUp');
+      s = await snap();
+      check('history pop-up: a multi-line command is one row', JSON.stringify(s?.historyPopup) === JSON.stringify([`${hp}m = 1; …`]), JSON.stringify(s?.historyPopup));
+      await key('Tab');
+      s = await snap();
+      check('history pop-up: Tab puts the whole multi-line command on the line', s?.input === `${hp}m = 1;\n${hp}m = ${hp}m + 1;`, JSON.stringify(s?.input));
       await clearInput();
 
       // Syntax highlighting in the input line.
@@ -902,10 +1002,95 @@ export async function run(): Promise<void> {
       check('command window: help tooltip has a Documentation link', /Documentation/.test(hover ?? ''), String(hover));
       const userHover = await cw.test({ kind: 'hover', word: 'debug_helper' });
       check('command window: no Documentation link for your own functions', /debug_helper/.test(userHover ?? '') && !/Documentation/.test(userHover ?? ''), String(userHover));
+      check('command window: help tooltip renders Texinfo (no raw @code{...})', !/@[a-z]+\{/.test(hover ?? ''), String(hover));
       await type('linspace(');
       s = await until(x => /linspace/.test(x.tooltip), 5000);
       check('command window: usage hint while typing a call', /linspace \(/.test(s?.tooltip ?? ''), s?.tooltip);
+
+      // Signature box: usage forms, the argument at the cursor in bold, Alt+Down / a click switch forms, Esc closes.
+      s = await until(x => x.signatureActive === 'start', 5000);
+      check('signature box: forms from the help, first argument in bold', /linspace \(start, end/.test(s?.signature ?? '') && /^1 of \d+$/.test(s?.signatureCount ?? ''),
+        JSON.stringify({ sig: s?.signature, active: s?.signatureActive, count: s?.signatureCount }));
+      check('signature box: Documentation link for a builtin', s?.signatureDocLink === true);
+      await type('0, ');
+      s = await until(x => x.signatureActive === 'end', 5000);
+      check('signature box: a comma moves the bold argument', s?.signatureActive === 'end', JSON.stringify({ sig: s?.signature, active: s?.signatureActive }));
+      await type('max(1, 2), ');
+      s = await until(x => x.signatureActive === 'n', 5000);
+      check('signature box: nested call ignored; picks the form with enough arguments', s?.signatureActive === 'n' && /\(start, end, n\)/.test(s?.signature ?? ''),
+        JSON.stringify({ sig: s?.signature, active: s?.signatureActive, count: s?.signatureCount }));
+      const form1 = s?.signature, count1 = s?.signatureCount;
+      await key('Alt-ArrowDown');
+      s = await snap();
+      check('signature box: Alt+Down shows the next form', !!s?.signature && s.signature !== form1 && s.signatureCount !== count1,
+        JSON.stringify({ before: [form1, count1], after: [s?.signature, s?.signatureCount] }));
+      const count2 = s?.signatureCount;
+      await cw.test({ kind: 'signatureCount' });
+      s = await snap();
+      check('signature box: a click on "N of M" switches forms', !!s?.signatureCount && s.signatureCount !== count2, JSON.stringify([count2, s?.signature, s?.signatureCount]));
+      await type('m');   // the chosen form is kept while typing in the same call
+      await sleep(400);
+      await key('Escape');
+      s = await snap();
+      check('signature box: Esc closes it and keeps the line', s?.signature === '' && s?.input === 'linspace(0, max(1, 2), m', JSON.stringify({ sig: s?.signature, input: s?.input }));
+      await type(', ');
+      await sleep(500);
+      s = await snap();
+      check('signature box: stays closed for that call', s?.signature === '', s?.signature);
       await clearInput();
+      await type('max(');
+      s = await until(x => /max/.test(x.signature), 5000);
+      check('signature box: shows again for the next call', /max \(/.test(s?.signature ?? ''), s?.signature);
+      await clearInput();
+      s = await snap();
+      check('signature box: closes when the call is gone', s?.signature === '', s?.signature);
+
+      // File and folder names in path arguments, listed in Octave's current folder (folders first).
+      const pathDir = path.join(fs.realpathSync.native(os.tmpdir()), `octave-it-paths-${process.pid}`);
+      fs.mkdirSync(path.join(pathDir, 'alpha_dir'), { recursive: true });
+      fs.mkdirSync(path.join(pathDir, 'beta_dir'), { recursive: true });
+      fs.writeFileSync(path.join(pathDir, 'alpha_dir', 'inner_file.txt'), 'x');
+      fs.writeFileSync(path.join(pathDir, 'alpha_file.m'), 'x = 1;\n');
+      fs.writeFileSync(path.join(pathDir, 'beta.mat'), '');
+      const oldCwd = await probe('pwd');
+      await submit(`cd('${fwd(pathDir)}')`);
+      await type("load('");
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: load(\' lists the current folder, folders first',
+        JSON.stringify(s?.completions) === JSON.stringify(['alpha_dir\\', 'beta_dir\\', 'alpha_file.m', 'beta.mat']), JSON.stringify(s?.completions));
+      await type('al');
+      s = await until(x => x.completions.length === 2, 3000);
+      check('path completion: typing narrows the list', JSON.stringify(s?.completions) === JSON.stringify(['alpha_dir\\', 'alpha_file.m']), JSON.stringify(s?.completions));
+      await sleep(200);
+      await key('Tab');
+      s = await until(x => x.input === "load('alpha_dir\\" && x.completions.length > 0, 5000);
+      check('path completion: accepting a folder lists what is inside', s?.input === "load('alpha_dir\\" && JSON.stringify(s?.completions) === JSON.stringify(['inner_file.txt']),
+        JSON.stringify({ input: s?.input, c: s?.completions }));
+      await sleep(200);
+      await key('Enter');
+      s = await snap();
+      check('path completion: Enter accepts a file name', s?.input === "load('alpha_dir\\inner_file.txt", JSON.stringify(s?.input));
+      await clearInput();
+      await type('cd b');
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: command syntax (cd b)', JSON.stringify(s?.completions) === JSON.stringify(['beta_dir\\', 'beta.mat']), JSON.stringify(s?.completions));
+      await clearInput();
+      await type('x = fileread("alpha_dir/');
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: a folder typed so far ("/" in double quotes)', JSON.stringify(s?.completions) === JSON.stringify(['inner_file.txt']), JSON.stringify(s?.completions));
+      await clearInput();
+      await type('cd ../octave-it-paths-');
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: relative to .. lists the parent folder', (s?.completions ?? []).includes(`octave-it-paths-${process.pid}/`), JSON.stringify((s?.completions ?? []).slice(0, 5)));
+      await clearInput();
+      await type("disp('al");
+      await key('Ctrl-Space');
+      await sleep(600);
+      s = await snap();
+      check('path completion: not in other functions\' strings', s?.completions?.length === 0, JSON.stringify(s?.completions));
+      await clearInput();
+      await submit(`cd('${fwd(oldCwd)}')`);
+      fs.rmSync(pathDir, { recursive: true, force: true });
 
       // While a command runs: Stop is shown, Enter queues, completion is not asked.
       await type('zz_t = tic; while toc(zz_t) < 30, end');

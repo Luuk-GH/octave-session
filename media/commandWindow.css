@@ -96,22 +96,93 @@ button.toggle {
 }
 button.toggle:hover { background: var(--vscode-button-secondaryHoverBackground); }
 
-/* Function hint under the input line */
-#hint {
-  flex: 0 0 auto;
-  padding: 0 14px;
-  min-height: 0;
-  color: var(--cw-dim);
-  font-size: 0.92em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Signature box while typing a call: like the editor's parameter hints (hover widget colours of the theme) */
+#sigbox {
+  position: fixed;
+  z-index: 40;
+  max-width: min(92vw, 720px);
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background));
+  color: var(--vscode-editorHoverWidget-foreground, var(--vscode-editor-foreground));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.5)));
+  border-radius: 4px;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+  line-height: 1.45;
 }
-#hint:not(:empty) { padding-top: 2px; border-top: 1px dashed var(--vscode-panel-border, transparent); }
-.hint-sig { color: var(--cw-fg); }
+#sigbox[hidden] { display: none; }
+.sig-head { display: flex; align-items: center; gap: 8px; padding: 2px 6px; white-space: nowrap; }
+.sig-icon {
+  flex: 0 0 auto;
+  width: 14px; height: 14px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font: bold 10px var(--vscode-font-family, sans-serif);
+  color: var(--vscode-editorHoverWidget-background, #252526);
+  background: var(--vscode-icon-foreground, #c5c5c5);
+}
+.sig-icon.clickable { cursor: pointer; background: var(--vscode-textLink-foreground, #3794ff); }
+.sig-label { overflow: hidden; text-overflow: ellipsis; }
+.sig-label .active {
+  font-weight: bold;
+  text-decoration: underline;
+  color: var(--vscode-editorHoverWidget-highlightForeground, var(--vscode-textLink-foreground));
+}
+.sig-count {
+  margin-left: auto;
+  padding: 0 2px 0 10px;
+  border: none;
+  background: none;
+  color: inherit;
+  opacity: 0.85;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sig-count:hover { opacity: 1; }
+.sig-doc {
+  padding: 2px 6px 3px 28px;
+  border-top: 1px solid var(--vscode-editorHoverWidget-border, rgba(128, 128, 128, 0.35));
+  color: var(--vscode-descriptionForeground, var(--cw-dim));
+  font-family: var(--vscode-font-family);
+  font-size: 0.92em;
+  white-space: normal;
+}
+
+/* Command History pop-up (Up), like MATLAB's: above the input line */
+#histpop {
+  position: absolute;
+  bottom: 100%;
+  left: 8px;
+  z-index: 20;
+  min-width: 40%;
+  max-width: calc(100% - 16px);
+  display: flex;
+  flex-direction: column;
+  background: var(--vscode-editorSuggestWidget-background, var(--cw-bg));
+  color: var(--vscode-editorSuggestWidget-foreground, var(--cw-fg));
+  border: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-panel-border));
+  border-radius: 3px;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.35));
+}
+#histpop[hidden] { display: none; }
+.hist-list { max-height: 16em; overflow-y: auto; padding: 2px 0; }
+.hist-row { display: flex; gap: 8px; padding: 0 8px; white-space: pre; cursor: default; }
+.hist-row.selected {
+  background: var(--vscode-editorSuggestWidget-selectedBackground, var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.3)));
+  color: var(--vscode-editorSuggestWidget-selectedForeground, inherit);
+}
+.hist-row.active { outline: 1px solid var(--vscode-focusBorder, rgba(128, 128, 128, 0.6)); outline-offset: -1px; }
+.hist-count { flex: 0 0 2.5ch; text-align: right; color: var(--cw-dim); font-size: 0.9em; }
+.hist-code { overflow: hidden; text-overflow: ellipsis; }
+.hist-foot {
+  padding: 2px 8px;
+  border-top: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-panel-border));
+  color: var(--cw-dim);
+  font-size: 0.85em;
+  font-family: var(--vscode-font-family);
+}
 
 /* Input line */
 #inputRow {
+  position: relative;   /* the Command History pop-up sits above it */
   flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
@@ -154,6 +225,7 @@ body[data-mode="busy"] #prompt { opacity: 0.5; }
 .help-tooltip { max-width: 520px; padding: 4px 8px; font-size: 0.95em; }
 .help-sig { font-family: var(--vscode-editor-font-family); white-space: pre-wrap; }
 .help-doc { margin-top: 4px; font-family: var(--vscode-font-family); color: var(--cw-dim); white-space: normal; }
+.help-doc code { font-family: var(--vscode-editor-font-family); color: var(--cw-fg); }
 .help-file { display: block; margin-top: 4px; font-size: 0.9em; }
 .help-docurl { display: block; margin-top: 4px; font-family: var(--vscode-font-family); font-size: 0.9em; cursor: pointer; }
 

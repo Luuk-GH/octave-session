@@ -40,6 +40,9 @@ export class SessionManager implements vscode.Disposable {
   private webview: CommandWindowReveal | undefined;
   private uiRevealed = false;
   private helpCache = new Map<string, Promise<HelpInfo | undefined>>();
+  /** Octave's current folder as last asked (see currentFolder); stale once anything ran since. */
+  private cwd: string | undefined;
+  private cwdStale = true;
   private readonly manual = new OctaveManual();
   /** Executable and OCTAVE_VERSION of the current (or last) process, for documentation links. */
   private octaveExe: string | undefined;
@@ -198,6 +201,19 @@ export class SessionManager implements vscode.Disposable {
     const r = await withTimeout(proc.query(`__vsc_complete__(${octaveLiteral(prefix)});`, { background: true }), timeoutMs);
     if (!r || r.kind === 'cancelled') { return undefined; }
     return parseRecords(r.out).filter(f => f.length === 2).map(([k, n]) => [n, k as CompletionKind]);
+  }
+
+  /**
+   * Octave's current folder, for file name completion. Asked again whenever Octave is idle after something ran (any
+   * command, also a hidden one, may cd; asking is cheap); while Octave is busy the last known folder is used.
+   */
+  async currentFolder(): Promise<string | undefined> {
+    const proc = this.proc;
+    if (!proc || (proc.state !== 'idle' && proc.state !== 'debug') || (this.cwd && !this.cwdStale)) { return this.cwd; }
+    const r = await withTimeout(proc.query('printf("%s", pwd());', { background: true }), 1500);
+    const dir = r && r.kind !== 'cancelled' ? r.out.trim() : '';
+    if (dir && this.proc === proc) { this.cwd = dir; this.cwdStale = false; }
+    return dir || this.cwd;
   }
 
   /** Usage forms and a short description of a function from Octave's help, cached per Octave process. */
@@ -465,6 +481,7 @@ export class SessionManager implements vscode.Disposable {
     proc.on('state', s => this.onState(proc, s));
     proc.on('prompt', (kind, hidden) => {
       if (this.proc !== proc) { return; }
+      this.cwdStale = true;   // what ran may have changed folder (the pwd query itself sets it fresh after this)
       // Only show a prompt once nothing else is queued, so queued runs don't leave stray prompts behind.
       if (proc.queuedCount === 0) { this.forViews(v => v.showPrompt(kind)); }
       this.promptEmitter.fire({ kind, hidden });
@@ -551,6 +568,7 @@ export class SessionManager implements vscode.Disposable {
     const proc = this.proc;
     this.proc = undefined;
     this.helpCache.clear();   // a restarted session may have another path (and Octave)
+    this.cwd = undefined;
     // Its own exit event is ignored from here on (it is no longer the current process), so tell listeners now.
     if (proc && proc.state !== 'exited') { this.exitEmitter.fire(); this.forViews(v => v.resetInput()); }
     proc?.dispose();

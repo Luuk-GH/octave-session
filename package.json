@@ -536,6 +536,11 @@
           "default": true,
           "description": "In the Command Window, collapse output longer than 40 lines once its command finishes (a button shows it all again)."
         },
+        "octave.commandWindow.historyPopup": {
+          "type": "boolean",
+          "default": true,
+          "description": "In the Command Window, Up opens the Command History pop-up (like MATLAB's): the earlier commands that start with what you typed; Enter runs the selected ones, Right puts them on the line. Off: Up/Down recall commands on the line."
+        },
         "octave.editorHover": {
           "type": "boolean",
           "default": true,
@@ -716,7 +721,7 @@
     "package": "node scripts/vsix-readme.mjs && vsce package --no-rewrite-relative-links --readme-path dist/README.vsix.md",
     "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production",
     "smoke": "esbuild scripts/smoke.ts --bundle --platform=node --target=node20 --outfile=dist/smoke.js --log-level=warning && node scripts/run-detached.mjs dist/smoke.js",
-    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js && esbuild scripts/workspaceEdit.test.ts --bundle --platform=node --outfile=dist/workspaceEdit.test.js --log-level=warning && node dist/workspaceEdit.test.js",
+    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js && esbuild scripts/workspaceEdit.test.ts --bundle --platform=node --outfile=dist/workspaceEdit.test.js --log-level=warning && node dist/workspaceEdit.test.js && esbuild scripts/commandWindowInput.test.ts --bundle --platform=node --outfile=dist/commandWindowInput.test.js --log-level=warning && node dist/commandWindowInput.test.js",
     "test:integration": "node esbuild.mjs && esbuild scripts/integration.test.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/integration.test.js --log-level=warning && node scripts/run-integration.mjs",
     "test:prompts": "esbuild scripts/prompts.test.ts --bundle --platform=node --target=node20 --outfile=dist/prompts.test.js --log-level=warning && node scripts/run-detached.mjs dist/prompts.test.js",
     "smoke:debug": "esbuild scripts/debug-smoke.ts --bundle --platform=node --target=node20 --outfile=dist/debug-smoke.js --log-level=warning && node scripts/run-detached.mjs dist/debug-smoke.js",

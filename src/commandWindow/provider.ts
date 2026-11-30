@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { ConsoleView } from '../consoleView';
 import { CommandWindowReveal, SessionManager } from '../session';
 import { openDocumentation } from '../language/editorHover';
+import { listPathChoices } from './pathCompletion';
 import { FromWebview, HelpResult, InputMode, TestAction, ToWebview, WebviewSettings } from './protocol';
 
 const HISTORY_KEY = 'octave.commandWindow.history';
@@ -147,7 +148,8 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
   }
 
   private addHistory(line: string): void {
-    if (!line.trim() || this.history[this.history.length - 1] === line) { return; }
+    // Repeats are kept: the history pop-up shows a command repeated right after itself once, as "2x".
+    if (!line.trim()) { return; }
     this.history.push(line);
     if (this.history.length > HISTORY_MAX) { this.history.splice(0, this.history.length - HISTORY_MAX); }
     void this.context.globalState.update(HISTORY_KEY, this.history);
@@ -171,6 +173,12 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
         case 'stop':
           await this.session.interrupt();
           break;
+        case 'completePaths': {
+          // Listed here in Node, so it also works while Octave is busy (with the folder it was last in).
+          const cwd = this.mode === 'exited' ? undefined : await this.session.currentFolder();
+          this.post({ type: 'pathCompletions', id: m.id, result: cwd ? await listPathChoices(cwd, m.typed, m.quote) : null });
+          break;
+        }
         case 'complete': {
           const ok = this.mode === 'ready' || this.mode === 'debug';
           const r = ok ? await this.session.completeNames(m.prefix) : undefined;
@@ -210,7 +218,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
     if (this.mode !== 'ready' && this.mode !== 'debug') { return null; }
     const info = await this.session.helpFor(name);
     if (!info || (!info.signatures.length && !info.doc)) { return null; }
-    return { name, signatures: info.signatures.map(s => s.label), doc: info.doc, file: info.file, docUrl: info.docUrl };
+    return { name, signatures: info.signatures.map(s => s.label), doc: info.doc, docMd: info.docMd, file: info.file, docUrl: info.docUrl };
   }
 
   private async open(uri: vscode.Uri, line?: number): Promise<void> {
@@ -237,7 +245,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
 </head>
 <body data-test-hooks="${testHooks}" data-nonce="${nonce}">
 <div id="output" role="log" aria-live="polite" tabindex="-1"></div>
-<div id="hint" aria-live="polite"></div>
+<div id="sigbox" role="tooltip" hidden></div>
 <div id="inputRow">
   <span id="prompt">&gt;&gt;</span>
   <div id="editor"></div>
@@ -251,7 +259,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
 
 function webviewSettings(): WebviewSettings {
   const c = vscode.workspace.getConfiguration('octave.commandWindow');
-  return { collapseLongOutput: c.get<boolean>('collapseLongOutput', true) };
+  return { collapseLongOutput: c.get<boolean>('collapseLongOutput', true), historyPopup: c.get<boolean>('historyPopup', true) };
 }
 
 /** Register the Command Window view and its commands. */
