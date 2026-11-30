@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- **Hover help in Octave editors:** usage, description, a link to the defining file and a Documentation link.
+  Workspace variables show their size and class. Octave is only asked while idle (`octave.editorHover`).
+- **Documentation links** to the online Octave manual for your Octave version, for Octave's own functions, in the
+  editor hover and the Command Window's help tooltip. The page is found through the manual installed with Octave;
+  nothing goes over the network until you click.
+- **Run Section and Advance** (Ctrl+Shift+Enter), **Go to Next/Previous Section** (Ctrl+Down/Up), and **Run to
+  Cursor** (Ctrl+F10) while stopped in the debugger.
+- **Explorer folder menu** (*Octave* submenu): Add to Octave Path, Add with Subfolders, Change Current Folder Here.
+- **Workspace view:** Rename Variable (F2), Edit Value… (any Octave expression; on an error the variable is left
+  unchanged) and a Sort menu (name, class, size or Octave's order; ascending or descending; settings
+  `octave.workspace.sort` and `octave.workspace.sortDescending`). Variables are now sorted by name by default.
+  Also works on the debugger's current frame.
+- New setting `octave.commandWindow.collapseLongOutput` (default on).
+- Restart Session now also forgets cached help texts.
+
 ## 0.2.0
 
 - **First Marketplace release**, published as `LuukP.octave-session`. If you installed an earlier .vsix
