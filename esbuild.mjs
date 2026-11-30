@@ -16,6 +16,19 @@ const webview = await esbuild.context({
   logLevel: 'info',
 });
 
+// The variable viewer webview (browser code).
+const viewer = await esbuild.context({
+  entryPoints: ['src/variableViewer/webview/main.ts'],
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2022',
+  outfile: 'dist/variableViewer.js',
+  sourcemap: !production,
+  minify: production,
+  logLevel: 'info',
+});
+
 const ctx = await esbuild.context({
   entryPoints: ['src/extension.ts'],
   bundle: true,
@@ -30,8 +43,8 @@ const ctx = await esbuild.context({
 });
 
 if (watch) {
-  await Promise.all([ctx.watch(), webview.watch()]);
+  await Promise.all([ctx.watch(), webview.watch(), viewer.watch()]);
 } else {
-  await Promise.all([ctx.rebuild(), webview.rebuild()]);
-  await Promise.all([ctx.dispose(), webview.dispose()]);
+  await Promise.all([ctx.rebuild(), webview.rebuild(), viewer.rebuild()]);
+  await Promise.all([ctx.dispose(), webview.dispose(), viewer.dispose()]);
 }

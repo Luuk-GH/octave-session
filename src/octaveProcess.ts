@@ -46,6 +46,8 @@ export interface OctaveProcessEvents {
   open: (file: string) => void;
   /** clc / home: clear the Command Window. Output before it was already emitted; output after it follows. */
   clear: () => void;
+  /** openvar: show this variable (an expression) in the variable viewer. */
+  openvar: (expr: string) => void;
   exit: (code: number | null) => void;
 }
 
@@ -268,6 +270,7 @@ export class OctaveProcess extends EventEmitter {
       if (rec.at > pos) { this.emit('output', r.text.slice(pos, rec.at), 'out'); pos = rec.at; }
       if (rec.kind === 'OPEN') { this.emit('open', rec.value); }
       else if (rec.kind === 'CLEAR') { this.emit('clear'); }
+      else if (rec.kind === 'OPENVAR') { this.emit('openvar', rec.value); }
       else if (this.queue.current && this._state === 'busy') {
         // INPUT: the running command now reads a line from stdin.
         this.setState('input');

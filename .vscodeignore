@@ -14,6 +14,7 @@ CLAUDE.md
 dist/**
 !dist/extension.js
 !dist/commandWindow.js
+!dist/variableViewer.js
 agent-toolkit/**
 demo-video/**
 media/overview.png

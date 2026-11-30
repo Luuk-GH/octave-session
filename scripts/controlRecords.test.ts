@@ -52,4 +52,10 @@ assert.deepStrictEqual(f.push(`old\n${C}new\n`), { text: 'old\nnew\n', records: 
 assert.deepStrictEqual(f.push('\x1dCL'), { text: '', records: [] });
 assert.deepStrictEqual(f.push('EAR\x1f\x1e!'), { text: '!', records: [rec('CLEAR', '', 0)] });
 
+// OPENVAR (openvar NAME) shares its start with OPEN up to the separator; split across chunks too.
+f = new ControlRecordFilter();
+assert.deepStrictEqual(f.push('\x1dOPENVAR\x1fs.data\x1e'), { text: '', records: [rec('OPENVAR', 's.data', 0)] });
+assert.deepStrictEqual(f.push('x\x1dOPEN'), { text: 'x', records: [] });
+assert.deepStrictEqual(f.push(`VAR\x1fA\x1e${R('C:/b.m')}`), { text: '', records: [rec('OPENVAR', 'A', 0), rec('OPEN', 'C:/b.m', 0)] });
+
 console.log('controlRecords: all assertions passed');

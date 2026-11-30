@@ -42,6 +42,12 @@ export async function run(): Promise<void> {
       return fs.existsSync(probeFile) ? fs.readFileSync(probeFile, 'utf8') : '<no probe file>';
     };
 
+    if (process.env.OCTAVE_IT_ONLY === 'viewer') {  // quick runs while working on the variable viewer
+      await api.session.start();
+      await variableViewerTests(api, testDir);
+      return;
+    }
+
     const demo = await vscode.window.showTextDocument(vscode.Uri.file(path.join(testDir, 'sections_demo.m')));
     check('language id is octave', demo.document.languageId === 'octave', demo.document.languageId);
 
@@ -1213,6 +1219,8 @@ export async function run(): Promise<void> {
       await cfg.update('commandWindow.view', 'terminal', vscode.ConfigurationTarget.Global);
     }
 
+    await variableViewerTests(api, testDir);
+
     // Restart gives a fresh workspace
     await vscode.commands.executeCommand('octave.restart');
     check('restart: fresh workspace', (await probe('exist("n")')) === '0');
@@ -1223,4 +1231,208 @@ export async function run(): Promise<void> {
     fs.writeFileSync(resultFile, results.join('\n') + '\n', 'utf8');
   }
   if (failures) { throw new Error(`${failures} integration checks failed`); }
+}
+
+/** Variable viewer (Open Variable): grids, pages, structs, cells, refresh, cleared variables and debug frames. */
+async function variableViewerTests(api: OctaveExtensionApi, testDir: string): Promise<void> {
+  const V = api.viewers;
+  const cfg = vscode.workspace.getConfiguration('octave');
+  const waitFor = async <T>(fn: () => T | undefined | false | Promise<T | undefined | false>, ms = 10000): Promise<T | undefined> => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await fn();
+      if (v) { return v; }
+      if (Date.now() > end) { return undefined; }
+      await sleep(100);
+    }
+  };
+  const open = async (expr: string, arg: unknown = expr) => {
+    await vscode.commands.executeCommand('octave.workspace.open', arg);
+    const p = V.get(expr);
+    await waitFor(() => p?.isReady, 10000);
+    return p;
+  };
+  type Panel = NonNullable<ReturnType<typeof V.get>>;
+  const snap = (p?: Panel): Promise<any> => p ? p.test({ kind: 'snapshot' }) : Promise.resolve(undefined);
+  const snapUntil = async (p: Panel | undefined, f: (s: any) => boolean, ms = 10000) => {
+    let s: any;
+    await waitFor(async () => { s = await snap(p); return !!s && f(s); }, ms);
+    return s;
+  };
+  const cell = (p: Panel | undefined, row: number, col: number, ms = 10000): Promise<string | undefined> =>
+    waitFor(async () => (p ? ((await p.test({ kind: 'cell', row, col })) as string | null) ?? undefined : undefined), ms);
+  const cellIs = async (p: Panel | undefined, row: number, col: number, want: string | RegExp, ms = 10000) => {
+    let last: string | undefined;
+    await waitFor(async () => {
+      last = p ? ((await p.test({ kind: 'cell', row, col })) as string | null) ?? undefined : undefined;
+      return last !== undefined && (typeof want === 'string' ? last === want : want.test(last));
+    }, ms);
+    return last;
+  };
+  const tabs = (label: string) => vscode.window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.label === label).length;
+
+  await api.session.execute([
+    'clear all; vv_A = reshape(1:12, 3, 4) + 0.5; vv_A(2,3) = NaN; vv_A(3,4) = -Inf;',
+    'vv_B = reshape(1:4e6, 2000, 2000); vv_B(1999,1998) = pi;',
+    'vv_z = [1+2i, 3-4i; -0.5i, 2]; vv_i = int8([-128 127; 5 6]); vv_q = int64(9223372036854775807);',
+    'vv_L = [true false; false true]; vv_ch = ["ab"; "cd"]; vv_str = "hello"; vv_f = @(x) x.^2;',
+    'vv_T = reshape(1:24, 2, 3, 4); vv_s.alpha = 1; vv_s.data = magic(3); vv_c = {1, "two"; [1 2 3], {4}};',
+    'vv_S = sparse([1 3], [2 2], [5 6], 4, 4); vv_SB = sparse([1 5e4], [2 1e5], [7 8], 1e5, 1e5);',
+  ].join(' '));
+
+  // A small matrix: values, NaN/Inf, headers; one tab per expression.
+  let p = await open('vv_A');
+  check('viewer: opens a tab titled with the expression', !!p?.isReady && tabs('vv_A') === 1, String(tabs('vv_A')));
+  let s = await snapUntil(p, x => x.state === 'ok');
+  check('viewer: 3x4 matrix grid', s?.kind === 'grid' && JSON.stringify(s.dims) === '[3,4]' && JSON.stringify(s.headerCols) === '["1","2","3","4"]',
+    JSON.stringify(s));
+  const a11 = await cellIs(p, 1, 1, '1.5000');
+  const a23 = await cellIs(p, 2, 3, 'NaN');
+  const a34 = await cellIs(p, 3, 4, '-Inf');
+  const a31 = await cellIs(p, 3, 1, '3.5000');
+  check('viewer: cell values (format short, NaN, -Inf)', a11 === '1.5000' && a23 === 'NaN' && a34 === '-Inf' && a31 === '3.5000', `${a11} ${a23} ${a34} ${a31}`);
+  await open('vv_A');
+  check('viewer: opening again reuses the tab', tabs('vv_A') === 1 && V.get('vv_A') === p);
+
+  // A 2000x2000 matrix: opens fast, scrolling fetches the block that is shown.
+  let t0 = Date.now();
+  p = await open('vv_B');
+  const b11 = await cellIs(p, 1, 1, '1');
+  const openMs = Date.now() - t0;
+  check('viewer: 2000x2000 matrix opens fast', b11 === '1' && openMs < 4000, `${openMs} ms to the first cell`);
+  t0 = Date.now();
+  const pos = await p?.test({ kind: 'scrollTo', row: 1990, col: 1990 });
+  const far0 = await cellIs(p, 1990, 1990, '3979990');
+  const scrollMs = Date.now() - t0;
+  await p?.test({ kind: 'scrollTo', row: 2000, col: 2000 });  // columns may have widened meanwhile
+  const far = far0 && await cellIs(p, 1999, 2000, '3999999');
+  const farPi = await cellIs(p, 1999, 1998, /^3\.1416/);
+  const sf = await snap(p);
+  check('viewer: scrolling fetches the right far block', far === '3999999' && !!farPi,
+    `${JSON.stringify(pos)} ${far} ${farPi} ${scrollMs} ms; columns ${sf?.headerCols?.[0]}..${sf?.headerCols?.slice(-1)[0]}, ${sf?.pending} pending`);
+  s = await snap(p);
+  check('viewer: only visible cells are rendered', s?.rendered > 0 && s.rendered < 5000, `${s?.rendered} cells`);
+  const copied = await p?.test({ kind: 'copy', r0: 1998, c0: 1998, r1: 1999, c1: 1999 });
+  check('viewer: copy as tab-separated full-precision text', copied === '3995998\t3997998\n3.141592653589793\t3997999'
+    && (await vscode.env.clipboard.readText()) === copied, JSON.stringify(copied));
+  if (process.env.OCTAVE_IT_BASE) {
+    await sleep(500);
+    try {
+      require('child_process').execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(testDir, '..', 'scripts', 'capture-window.ps1'), '-Title', 'vv_B', '-Out', path.join(process.env.OCTAVE_IT_BASE, 'viewer.png')], { windowsHide: true });
+    } catch (e) { console.log('screenshot failed', e); }
+  }
+
+  // Other element types.
+  p = await open('vv_z');
+  check('viewer: complex numbers (format per column)', (await cellIs(p, 1, 2, '3 - 4i')) === '3 - 4i'
+    && (await cellIs(p, 2, 1, '0.0000 - 0.5000i')) === '0.0000 - 0.5000i', `${await cell(p, 1, 2)} | ${await cell(p, 2, 1)}`);
+  p = await open('vv_i');
+  check('viewer: int8', (await cellIs(p, 1, 1, '-128')) === '-128' && (await cell(p, 1, 2)) === '127');
+  p = await open('vv_q');
+  check('viewer: int64 keeps all digits', (await cellIs(p, 1, 1, '9223372036854775807')) === '9223372036854775807', await cell(p, 1, 1));
+  p = await open('vv_L');
+  check('viewer: logical', (await cellIs(p, 1, 2, '0')) === '0' && (await cell(p, 2, 2)) === '1');
+  p = await open('vv_ch');
+  check('viewer: char matrix', (await cellIs(p, 2, 1, 'c')) === 'c' && (await cell(p, 1, 2)) === 'b');
+  p = await open('vv_str');
+  s = await snapUntil(p, x => x.state === 'ok');
+  check('viewer: a string shows as text', s?.kind === 'text' && s.text === 'hello', JSON.stringify(s));
+  p = await open('vv_f');
+  s = await snapUntil(p, x => x.state === 'ok');
+  check('viewer: function handle shows as text', s?.kind === 'text' && /@\(x\) x \.\^ 2/.test(s.text), JSON.stringify(s?.text));
+  p = await open('vv_S');
+  check('viewer: small sparse matrix shown dense', (await cellIs(p, 1, 2, '5')) === '5' && (await cell(p, 1, 1)) === '0');
+  p = await open('vv_SB');
+  s = await snapUntil(p, x => x.state === 'ok');
+  check('viewer: huge sparse matrix as (row, column, value)', s?.kind === 'list' && JSON.stringify(s.headerCols) === '["Row","Column","Value"]'
+    && (await cellIs(p, 2, 2, '100000')) === '100000' && (await cell(p, 2, 3)) === '8', JSON.stringify(s?.headerCols));
+
+  // N-D: page selector.
+  p = await open('vv_T');
+  await cellIs(p, 1, 1, '1');
+  const label = await p?.test({ kind: 'setPage', page: 3 });
+  check('viewer: 3-D page switch', label === '(:,:,3)' && (await cellIs(p, 1, 1, '13')) === '13' && (await cell(p, 2, 3)) === '18',
+    `${label} ${await cell(p, 1, 1)}`);
+
+  // Struct: fields, open a field in its own tab (here from a Workspace view item).
+  const roots = await waitFor(async () => {
+    await vscode.commands.executeCommand('octave.workspace.focus');
+    const r = await api.workspace.getChildren();
+    return r.some(v => v.name === 'vv_s') ? r : undefined;
+  });
+  const sVar = roots?.find(v => v.name === 'vv_s');
+  p = await open('vv_s', sVar);
+  s = await snapUntil(p, x => x.state === 'ok');
+  check('viewer: struct fields (from the Workspace view)', s?.kind === 'struct' && s.fields.includes('alpha|1x1|double|1')
+    && s.fields.some((f: string) => f.startsWith('data|3x3|double|')), JSON.stringify(s?.fields));
+  const fieldExpr = await p?.test({ kind: 'openField', name: 'data' });
+  const pd = await waitFor(() => V.get('vv_s.data')?.isReady && V.get('vv_s.data'));
+  check('viewer: struct field opens in its own tab', fieldExpr === 'vv_s.data' && (await cellIs(pd, 1, 1, '8')) === '8' && tabs('vv_s.data') === 1,
+    String(fieldExpr));
+
+  // Cell array: summaries, open an element.
+  p = await open('vv_c');
+  s = await snapUntil(p, x => x.state === 'ok');
+  check('viewer: cell array summaries', s?.kind === 'cells' && (await cellIs(p, 1, 2, '"two"')) === '"two"'
+    && (await cell(p, 2, 1)) === '[1 2 3]', `${await cell(p, 1, 2)} | ${await cell(p, 2, 1)} | ${await cell(p, 2, 2)}`);
+  const elExpr = await p?.test({ kind: 'open', row: 2, col: 1 });
+  const pe = await waitFor(() => V.get('vv_c{2,1}')?.isReady && V.get('vv_c{2,1}'));
+  check('viewer: cell element opens in its own tab', elExpr === 'vv_c{2,1}' && (await cellIs(pe, 1, 3, '3')) === '3', String(elExpr));
+
+  // Busy: last values stay, with a note.
+  p = await open('vv_A');
+  const running = api.session.execute('pause(2.5)');
+  s = await snapUntil(p, x => x.busy, 5000);
+  check('viewer: busy note while Octave runs', !!s?.busy && /running/.test(s.message) && (await cell(p, 1, 1)) === '1.5000', JSON.stringify(s?.message));
+  await running;
+  s = await snapUntil(p, x => !x.busy, 5000);
+  check('viewer: busy note goes away', s?.busy === false);
+
+  // Refresh after a command typed in the (HTML) Command Window; message when the variable is cleared.
+  const cw = api.commandWindow;
+  await cfg.update('commandWindow.view', 'webview', vscode.ConfigurationTarget.Global);
+  await vscode.commands.executeCommand('octave.showTerminal');
+  await waitFor(() => cw.isReady, 15000);
+  await vscode.commands.executeCommand('octave.workspace.open', 'vv_A');  // back to the front
+  const submit = async (code: string) => { await cw.test({ kind: 'type', text: code }); await cw.test({ kind: 'key', key: 'Enter' }); };
+  await submit('vv_A(1,1) = 99;');
+  check('viewer: refreshes after a command in the Command Window', !!(await cellIs(p, 1, 1, /^99\.0+$/)), await cell(p, 1, 1));
+  await submit('clear vv_A');
+  s = await snapUntil(p, x => x.state === 'missing');
+  check('viewer: cleared variable message', s?.state === 'missing' && /no longer exists/.test(s.message), JSON.stringify(s?.message));
+  await submit('vv_A = [7 8 9];');
+  check('viewer: comes back when the variable is defined again', (await cellIs(p, 1, 3, '9')) === '9', await cell(p, 1, 3));
+  await submit('openvar vv_i');
+  const pv = await waitFor(() => V.get('vv_i')?.isReady && V.get('vv_i'));
+  check('viewer: openvar NAME in the Command Window opens it', (await cellIs(pv, 2, 1, '5')) === '5', await cell(pv, 2, 1));
+  await submit('openvar no_such_var_vv');
+  const cwText = (await waitFor(async () => {
+    const t = (await cw.test({ kind: 'snapshot' }))?.errorText as string | undefined;
+    return t && /not a variable/.test(t) ? t : undefined;
+  }, 5000)) ?? '';
+  check('viewer: openvar of a missing variable is an error', /openvar: 'no_such_var_vv' is not a variable/.test(cwText) && !V.get('no_such_var_vv'), cwText.slice(-120));
+  await cfg.update('commandWindow.view', 'terminal', vscode.ConfigurationTarget.Global);
+
+  // Debug frame: a local variable of the function where the debugger stopped.
+  const helperUri = vscode.Uri.file(path.join(testDir, 'debug_helper.m'));
+  const before = vscode.debug.breakpoints;
+  vscode.debug.removeBreakpoints(before);
+  vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(helperUri, new vscode.Position(3, 0)))]);
+  await sleep(800);
+  await vscode.window.showTextDocument(vscode.Uri.file(path.join(testDir, 'debug_demo.m')));
+  void vscode.commands.executeCommand('octave.runFile');
+  const stopped = await waitFor(() => api.session.state === 'debug', 20000);
+  p = await open('m');
+  check('viewer: variable of the debug frame', !!stopped && (await cellIs(p, 2, 3, '6')) === '6', `${api.session.state} ${await cell(p, 2, 3)}`);
+  const ds = vscode.debug.activeDebugSession;
+  if (ds) { await ds.customRequest('continue', { threadId: 1 }); }
+  await waitFor(() => api.session.state === 'idle', 15000);
+  s = await snapUntil(p, x => x.state === 'missing');
+  check('viewer: frame variable gone after the run', s?.state === 'missing', JSON.stringify(s?.state));
+  vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+  vscode.debug.addBreakpoints(before);
+
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  await api.session.execute('clear -regexp ^vv_');
 }
