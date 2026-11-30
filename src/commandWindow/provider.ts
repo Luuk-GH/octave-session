@@ -2,7 +2,8 @@ import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { ConsoleView } from '../consoleView';
 import { CommandWindowReveal, SessionManager } from '../session';
-import { FromWebview, HelpResult, InputMode, TestAction, ToWebview } from './protocol';
+import { openDocumentation } from '../language/editorHover';
+import { FromWebview, HelpResult, InputMode, TestAction, ToWebview, WebviewSettings } from './protocol';
 
 const HISTORY_KEY = 'octave.commandWindow.history';
 const HISTORY_MAX = 1000;
@@ -34,6 +35,9 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
     this.history = context.globalState.get<string[]>(HISTORY_KEY, []);
     this.disposables.push(session.addView(this));
     this.disposables.push(session.onDidSubmit.event(line => this.addHistory(line)));
+    this.disposables.push(vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('octave.commandWindow')) { this.post({ type: 'config', settings: webviewSettings() }); }
+    }));
     session.registerCommandWindow(this);
   }
 
@@ -155,6 +159,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
       switch (m.type) {
         case 'ready':
           this.ready = true;
+          this.post({ type: 'config', settings: webviewSettings() });
           this.post({ type: 'history', entries: this.history });
           for (const r of this.replay) { this.post(r); }
           this.post({ type: 'mode', mode: this.mode, source: this.source });
@@ -184,6 +189,9 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
           else { void vscode.window.setStatusBarMessage(`Octave: no file found for ${m.name} (Octave must be idle to look it up)`, 4000); }
           break;
         }
+        case 'openDoc':
+          await openDocumentation(m.url);
+          break;
         case 'clear':
           this.clear();
           break;
@@ -202,8 +210,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
     if (this.mode !== 'ready' && this.mode !== 'debug') { return null; }
     const info = await this.session.helpFor(name);
     if (!info || (!info.signatures.length && !info.doc)) { return null; }
-    const file = info.file;
-    return { name, signatures: info.signatures.map(s => s.label), doc: info.doc, file };
+    return { name, signatures: info.signatures.map(s => s.label), doc: info.doc, file: info.file, docUrl: info.docUrl };
   }
 
   private async open(uri: vscode.Uri, line?: number): Promise<void> {
@@ -240,6 +247,11 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
 </body>
 </html>`;
   }
+}
+
+function webviewSettings(): WebviewSettings {
+  const c = vscode.workspace.getConfiguration('octave.commandWindow');
+  return { collapseLongOutput: c.get<boolean>('collapseLongOutput', true) };
 }
 
 /** Register the Command Window view and its commands. */

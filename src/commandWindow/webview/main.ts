@@ -8,8 +8,8 @@ import { octave } from '@codemirror/legacy-modes/mode/octave';
 import { Annotation, Compartment, EditorState, Prec } from '@codemirror/state';
 import { drawSelection, EditorView, hoverTooltip, keymap, placeholder, Tooltip } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { callContext, completionPrefix } from '../../language/signatures';
-import type { CompletionItem, FromWebview, HelpResult, InputMode, Snapshot, TestAction, ToWebview } from '../protocol';
+import { callContext, completionPrefix, hoverWord } from '../../language/signatures';
+import type { CompletionItem, FromWebview, HelpResult, InputMode, Snapshot, TestAction, ToWebview, WebviewSettings } from '../protocol';
 
 declare function acquireVsCodeApi(): { postMessage(m: FromWebview): void };
 const vscode = acquireVsCodeApi();
@@ -21,8 +21,9 @@ const stopEl = document.getElementById('stop') as HTMLButtonElement;
 const hintEl = document.getElementById('hint')!;
 const testHooks = document.body.dataset.testHooks === 'true';
 
-/** Output blocks longer than this many lines are collapsed once their command finishes. */
+/** Output blocks longer than this many lines are collapsed once their command finishes (collapseLongOutput). */
 const COLLAPSE_LINES = 40;
+let settings: WebviewSettings = { collapseLongOutput: true };
 /** Oldest blocks are dropped beyond this many. */
 const MAX_BLOCKS = 1000;
 /** "called from" frames of the extension's own helpers. */
@@ -102,11 +103,12 @@ function newBlock(): Block {
 
 function block(): Block { return current && !current.done ? current : newBlock(); }
 
-/** Collapse a finished block whose output is long; a button shows it all again. */
+/** Collapse a finished block whose output is long (setting collapseLongOutput); a button shows it all again. */
 function finishBlock(): void {
   const b = current;
   if (!b || b.done) { return; }
   b.done = true;
+  if (!settings.collapseLongOutput) { return; }
   const lines = b.out.textContent!.split('\n').length - (b.out.textContent!.endsWith('\n') ? 1 : 0);
   if (lines <= COLLAPSE_LINES) { return; }
   b.el.classList.add('collapsible', 'collapsed');
@@ -338,6 +340,15 @@ function helpDom(r: HelpResult): HTMLElement {
     f.addEventListener('mousedown', e => { e.preventDefault(); post({ type: 'openFile', file: r.file! }); });
     div.append(f);
   }
+  if (r.docUrl) {
+    // Opened by the extension (vscode.env.openExternal): a webview cannot open a browser itself.
+    const d = document.createElement('a');
+    d.className = 'link help-docurl';
+    d.textContent = 'Documentation';
+    d.title = r.docUrl;
+    d.addEventListener('mousedown', e => { e.preventDefault(); post({ type: 'openDoc', url: r.docUrl! }); });
+    div.append(d);
+  }
   return div;
 }
 
@@ -345,25 +356,20 @@ function helpDom(r: HelpResult): HTMLElement {
 const helpHover = hoverTooltip((view, pos): Tooltip | null => {
   if (!canQuery()) { return null; }
   const line = view.state.doc.lineAt(pos);
-  const col = pos - line.from;
-  const re = /[A-Za-z_]\w*/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(line.text))) {
-    if (m.index <= col && col <= m.index + m[0].length) {
-      const name = m[0];
-      return {
-        pos: line.from + m.index, end: line.from + m.index + name.length, above: true,
-        create: () => {
-          const dom = document.createElement('div');
-          dom.className = 'help-tooltip';
-          dom.textContent = '…';
-          void fetchHelp(name).then(r => { dom.textContent = ''; dom.append(r ? helpDom(r) : document.createTextNode(`No help for ${name}`)); });
-          return { dom };
-        },
-      };
-    }
-  }
-  return null;
+  // Same word rules as the editor hover: not in strings or comments, not a field after a dot, not a keyword.
+  const at = hoverWord(line.text, pos - line.from);
+  if (!at) { return null; }
+  const name = at.name;
+  return {
+    pos: line.from + at.start, end: line.from + at.end, above: true,
+    create: () => {
+      const dom = document.createElement('div');
+      dom.className = 'help-tooltip';
+      dom.textContent = '…';
+      void fetchHelp(name).then(r => { dom.textContent = ''; dom.append(r ? helpDom(r) : document.createTextNode(`No help for ${name}`)); });
+      return { dom };
+    },
+  };
 }, { hoverTime: 400 });
 
 // ---- history (Up/Down filtered by the text typed before browsing) ----
@@ -565,6 +571,7 @@ stopEl.addEventListener('click', () => { stop(); editor.focus(); });
 window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
   const m = e.data;
   switch (m.type) {
+    case 'config': settings = m.settings; break;   // applies to output blocks finished from now on
     case 'echo': echo(m.text, m.prompt); break;
     case 'output': output(m.text, m.stream); break;
     case 'info': info(m.text); break;

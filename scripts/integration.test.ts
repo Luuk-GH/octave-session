@@ -607,6 +607,53 @@ export async function run(): Promise<void> {
     }
     check('mcp: server stops when the setting is restored', !!(await waitFor(() => api.mcp.port === undefined, 5000)), `port ${api.mcp.port}`);
 
+    // ---------------- Editor hover ----------------
+    {
+      const hdoc = await vscode.workspace.openTextDocument(path.join(testDir, 'hover_demo.m'));
+      await vscode.window.showTextDocument(hdoc);
+      await api.session.execute('zz_hover = ones(3, 4);');
+      const hoverAt = async (lineStart: string, word: string, nth = 0): Promise<string> => {
+        const line = [...Array(hdoc.lineCount).keys()].find(l => hdoc.lineAt(l).text.startsWith(lineStart))!;
+        const text = hdoc.lineAt(line).text;
+        let col = -1;
+        for (let k = 0; k <= nth; k++) { col = text.indexOf(word, col + 1); }
+        const hovers = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', hdoc.uri,
+          new vscode.Position(line, col + 1));
+        return (hovers ?? []).flatMap(h => h.contents.map(c => typeof c === 'string' ? c : c.value)).join('\n');
+      };
+      let h = await hoverAt('y = linspace', 'linspace');
+      check('editor hover: builtin usage', /linspace \(\s*\w+, \w+/.test(h), h);
+      check('editor hover: builtin description (Markdown)', /linearly spaced/.test(h) && /\*\w+\*/.test(h), h);
+      const url = /\((command:octave\.openDocumentation\?[^ )]+) "(https:\/\/docs\.octave\.org\/[^"]+)"\)/.exec(h);
+      check('editor hover: Documentation link', !!url && /^https:\/\/docs\.octave\.org\/v11\.1\.0\/\S+\.html#index-linspace$/.test(url[2]), h);
+      if (url) {
+        const [page, anchor] = url[2].replace(/^https:\/\/docs\.octave\.org\/[^/]+\//, '').split('#');
+        const local = path.join('C:\\Program Files\\GNU Octave\\Octave-11.1.0\\mingw64\\share\\doc\\octave\\octave.html', page);
+        const html = fs.existsSync(local) ? fs.readFileSync(local, 'utf8') : '';
+        check('doc link: page and anchor exist in the local manual', html.includes(`id="${anchor}"`), local);
+      }
+      h = await hoverAt('y = linspace', 'linspace', 1);
+      check('editor hover: nothing in comments', h === '', h);
+      h = await hoverAt("s = 'linspace'", 'linspace');
+      check('editor hover: nothing in strings', h === '', h);
+      h = await hoverAt('st.linspace', 'linspace');
+      check('editor hover: nothing on struct fields', h === '', h);
+      h = await hoverAt('z = debug_helper', 'debug_helper');
+      check('editor hover: user function usage and description',
+        /out = debug_helper\s*\(x, m\)/.test(h) && /Helper for debug/.test(h), h);
+      check('editor hover: user function file link, no Documentation link',
+        /\[debug\\?_helper\\?\.m\]\(file:\/\/\/[^)]*debug_helper\.m/.test(h) && !/Documentation/.test(h), h);
+      h = await hoverAt('w = local_twice', 'local_twice');
+      check('editor hover: local function declaration', /r = local_twice\(v\)/.test(h) && /in this file/.test(h), h);
+      h = await hoverAt('q = zz_hover', 'zz_hover');
+      check('editor hover: workspace variable size and class', /3x4 double/.test(h), h);
+      await cfg.update('editorHover', false, vscode.ConfigurationTarget.Global);
+      h = await hoverAt('y = linspace', 'linspace');
+      check('editor hover: off with octave.editorHover = false', h === '', h);
+      await cfg.update('editorHover', undefined, vscode.ConfigurationTarget.Global);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    }
+
     // ---------------- HTML Command Window (webview) ----------------
     {
       const cw = api.commandWindow;
@@ -678,6 +725,19 @@ export async function run(): Promise<void> {
       check('command window: "Show all" expands it', s?.collapsed === 0, String(s?.collapsed));
       s = await submit('disp(1:3)');
       check('command window: short output is not collapsed', s?.collapsed === 0, String(s?.collapsed));
+      // octave.commandWindow.collapseLongOutput = false: long output stays expanded (applied without reloading).
+      await cfg.update('commandWindow.collapseLongOutput', false, vscode.ConfigurationTarget.Global);
+      await sleep(300);
+      // (not disp: the history checks below expect disp(1:3) to be the last disp command)
+      s = await submit('zz_long = (1:121)\'', x => /\b121\b/.test(x.text) && x.mode === 'ready');
+      await sleep(800);
+      s = await snap();
+      check('command window: collapseLongOutput=false keeps long output expanded', s?.collapsed === 0, String(s?.collapsed));
+      await cfg.update('commandWindow.collapseLongOutput', undefined, vscode.ConfigurationTarget.Global);
+      await sleep(300);
+      s = await submit('zz_long = (1:122)\'', x => /\b122\b/.test(x.text) && x.mode === 'ready');
+      s = await until(x => x.collapsed > 0, 3000);
+      check('command window: collapsing resumes when the setting is restored', s?.collapsed === 1, String(s?.collapsed));
 
       // Shift+Enter: multi-line input runs as one block.
       await type('zz_s = 0;');
@@ -731,6 +791,9 @@ export async function run(): Promise<void> {
       // Help: tooltip text and the function hint while typing a call.
       const hover = await cw.test({ kind: 'hover', word: 'strsplit' });
       check('command window: help tooltip from help/which', /strsplit \(/.test(hover ?? '') && /strsplit\.m/i.test(hover ?? ''), String(hover));
+      check('command window: help tooltip has a Documentation link', /Documentation/.test(hover ?? ''), String(hover));
+      const userHover = await cw.test({ kind: 'hover', word: 'debug_helper' });
+      check('command window: no Documentation link for your own functions', /debug_helper/.test(userHover ?? '') && !/Documentation/.test(userHover ?? ''), String(userHover));
       await type('linspace(');
       s = await until(x => /linspace/.test(x.tooltip), 5000);
       check('command window: usage hint while typing a call', /linspace \(/.test(s?.tooltip ?? ''), s?.tooltip);
