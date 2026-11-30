@@ -4,3 +4,4 @@ dist/
 spike/spike-results.log*
 demo-video/
 share/
+.claude/worktrees/

@@ -6,6 +6,7 @@ import { BreakpointSync } from './breakpoints';
 import { ConsoleView } from './consoleView';
 import { octaveLiteral, parseRecords, writeHelpers } from './helpers';
 import { helpFromRecords, HelpInfo } from './language/help';
+import { OctaveManual } from './language/manual';
 import { Interrupter } from './interrupt';
 import { resolveOctave } from './locator';
 import { OctaveProcess, OctaveState, PromptKind, QueryResult } from './octaveProcess';
@@ -39,6 +40,13 @@ export class SessionManager implements vscode.Disposable {
   private webview: CommandWindowReveal | undefined;
   private uiRevealed = false;
   private helpCache = new Map<string, Promise<HelpInfo | undefined>>();
+  /** Octave's current folder as last asked (see currentFolder); stale once anything ran since. */
+  private cwd: string | undefined;
+  private cwdStale = true;
+  private readonly manual = new OctaveManual();
+  /** Executable and OCTAVE_VERSION of the current (or last) process, for documentation links. */
+  private octaveExe: string | undefined;
+  private octaveVersion: string | undefined;
   private readonly promptEmitter = new vscode.EventEmitter<{ kind: 'ready' | 'more' | 'debug'; hidden: boolean }>();
   private readonly outputEmitter = new vscode.EventEmitter<{ text: string; stream: 'out' | 'err' }>();
   private readonly exitEmitter = new vscode.EventEmitter<void>();
@@ -212,18 +220,50 @@ export class SessionManager implements vscode.Disposable {
     return r && r.kind !== 'cancelled' ? r : undefined;
   }
 
+  /**
+   * Octave's current folder, for file name completion. Asked again whenever Octave is idle after something ran (any
+   * command, also a hidden one, may cd; asking is cheap); while Octave is busy the last known folder is used.
+   */
+  async currentFolder(): Promise<string | undefined> {
+    const proc = this.proc;
+    if (!proc || (proc.state !== 'idle' && proc.state !== 'debug') || (this.cwd && !this.cwdStale)) { return this.cwd; }
+    const r = await withTimeout(proc.query('printf("%s", pwd());', { background: true }), 1500);
+    const dir = r && r.kind !== 'cancelled' ? r.out.trim() : '';
+    if (dir && this.proc === proc) { this.cwd = dir; this.cwdStale = false; }
+    return dir || this.cwd;
+  }
+
   /** Usage forms and a short description of a function from Octave's help, cached per Octave process. */
   helpFor(name: string): Promise<HelpInfo | undefined> {
     const hit = this.helpCache.get(name);
     if (hit) { return hit; }
     const proc = this.proc;
     if (!proc || (proc.state !== 'idle' && proc.state !== 'debug')) { return Promise.resolve(undefined); }
-    const p = withTimeout(proc.query(`__vsc_sig__(${octaveLiteral(name)});`, { background: true }), 2000).then(r => {
+    const p = withTimeout(proc.query(`__vsc_sig__(${octaveLiteral(name)});`, { background: true }), 2000).then(async r => {
       if (!r || r.kind === 'cancelled') { this.helpCache.delete(name); return undefined; }
-      return helpFromRecords(name, parseRecords(r.out));
+      const info = helpFromRecords(name, parseRecords(r.out));
+      // The manual's index is a local file: no network until a Documentation link is clicked.
+      if (info) { info.docUrl = await this.manual.urlFor(name, this.octaveExe, this.octaveVersion, info.file).catch(() => undefined); }
+      return info;
     });
     this.helpCache.set(name, p);
     return p;
+  }
+
+  /**
+   * "3x4 double" when `name` is a variable of the current workspace (or debug frame), for the editor hover.
+   * Null when it is not a variable. Like completion, only asked when Octave is idle with nothing queued
+   * (undefined otherwise: unknown).
+   */
+  async variableInfo(name: string): Promise<string | null | undefined> {
+    const proc = this.proc;
+    if (!/^[A-Za-z]\w*$/.test(name) || !proc || (proc.state !== 'idle' && proc.state !== 'debug')) { return undefined; }
+    // Plain statements (no helper function) so the variables of the current debug frame are seen; nothing sets ans.
+    const q = `if exist("${name}", "var") == 1, printf("%sVAR%s%s %s%s", char(29), char(31), `
+      + `regexprep(sprintf("%dx", size(${name})), "x$", ""), class(${name}), char(30)); end`;
+    const r = await withTimeout(proc.query(q, { background: true }), 1500);
+    if (!r || r.kind === 'cancelled') { return undefined; }
+    return parseRecords(r.out).find(f => f[0] === 'VAR')?.[1] ?? null;
   }
 
   /**
@@ -439,6 +479,8 @@ export class SessionManager implements vscode.Disposable {
 
     const proc = new OctaveProcess(launch, this.interrupter, m => this.log.info(m));
     this.proc = proc;
+    this.octaveExe = launch.exe;
+    this.octaveVersion = undefined;
     const info = (text: string) => this.forViews(v => v.info(text));
     proc.on('output', (text, stream) => {
       if (this.proc !== proc || !text) { return; }  // late output of a replaced process
@@ -457,6 +499,7 @@ export class SessionManager implements vscode.Disposable {
     proc.on('state', s => this.onState(proc, s));
     proc.on('prompt', (kind, hidden) => {
       if (this.proc !== proc) { return; }
+      this.cwdStale = true;   // what ran may have changed folder (the pwd query itself sets it fresh after this)
       // Only show a prompt once nothing else is queued, so queued runs don't leave stray prompts behind.
       if (proc.queuedCount === 0) { this.forViews(v => v.showPrompt(kind)); }
       this.promptEmitter.fire({ kind, hidden });
@@ -517,6 +560,7 @@ export class SessionManager implements vscode.Disposable {
     }
     if (/error/i.test(r.err)) { this.log.warn(`adding helper path: ${r.err.trim()}`); }
     const version = r.out.trim();
+    this.octaveVersion = version;
     this.log.info(`Octave ${version} started (${launch.exe})`);
     if (/^\d/.test(version) && Number(version.split('.')[0]) < 6) {
       void vscode.window.showWarningMessage(`Octave ${version} is older than 6.0; some features (debugger, completion) may not work. Please update Octave.`);
@@ -542,6 +586,8 @@ export class SessionManager implements vscode.Disposable {
   private stopProcess(): void {
     const proc = this.proc;
     this.proc = undefined;
+    this.helpCache.clear();   // a restarted session may have another path (and Octave)
+    this.cwd = undefined;
     // Its own exit event is ignored from here on (it is no longer the current process), so tell listeners now.
     if (proc && proc.state !== 'exited') { this.exitEmitter.fire(); this.forViews(v => v.resetInput()); }
     proc?.dispose();

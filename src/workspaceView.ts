@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { octaveLiteral, parseRecords } from './helpers';
 import { SessionManager } from './session';
+import { renameError, SortKey, sortVars, valueToExpression } from './workspaceEdit';
 
 /** One variable (or element/field of one) as described by the __vsc_vars__ helper. */
 export interface WorkspaceVar {
@@ -44,10 +45,15 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<WorkspaceVar>,
   private timer: NodeJS.Timeout | undefined;
   private loading: Promise<void> | undefined;
   private disposables: vscode.Disposable[] = [];
+  /** Integration tests answer input boxes through this (only honoured when OCTAVE_IT_RESULT is set). */
+  testInput?: (opts: vscode.InputBoxOptions) => string | undefined | Promise<string | undefined>;
 
   constructor(private readonly session: SessionManager) {
     this.disposables.push(this.changeEmitter,
       session.onDidPrompt(p => { if (!p.hidden && p.kind !== 'more') { this.invalidate(); } }),
+      vscode.workspace.onDidChangeConfiguration(e => {
+        if (e.affectsConfiguration('octave.workspace')) { this.syncSortContext(); this.changeEmitter.fire(undefined); }
+      }),
       session.onDidExit(() => {
         this.roots = [];
         this.dirty = true;
@@ -71,6 +77,19 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<WorkspaceVar>,
     this.view = view;
     this.disposables.push(view.onDidChangeVisibility(e => { if (e.visible && this.dirty) { this.invalidate(); } }));
     this.updateMessage();
+    this.syncSortContext();
+  }
+
+  /** Names of the top-level variables as last shown (for rename checks). */
+  get names(): string[] { return this.roots.map(r => r.name); }
+
+  private sortSettings(): { key: SortKey; descending: boolean } {
+    const c = vscode.workspace.getConfiguration('octave.workspace');
+    return { key: c.get<SortKey>('sort', 'name'), descending: c.get<boolean>('sortDescending', false) };
+  }
+
+  private syncSortContext(): void {
+    void vscode.commands.executeCommand('setContext', 'octave.workspace.descending', this.sortSettings().descending);
   }
 
   /** The focused/selected entry, for keybindings (which pass no arguments). */
@@ -145,7 +164,8 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<WorkspaceVar>,
   async getChildren(v?: WorkspaceVar): Promise<WorkspaceVar[]> {
     if (!v) {
       if (this.dirty && this.view?.visible && this.queryable() && !this.timer) { await this.reload(); }
-      return this.roots;
+      const { key, descending } = this.sortSettings();
+      return sortVars(this.roots, key, descending);
     }
     if (!this.queryable()) { return []; }
     const recs = await this.records(`__vsc_vars__(${octaveLiteral(v.expr)});`);
@@ -186,6 +206,10 @@ export function registerWorkspaceView(context: vscode.ExtensionContext, session:
     void vscode.window.showInformationMessage('Octave: wait for the running command to finish (or press Ctrl+C).');
     return true;
   };
+  const input = async (opts: vscode.InputBoxOptions): Promise<string | undefined> =>
+    process.env.OCTAVE_IT_RESULT && provider.testInput ? provider.testInput(opts) : vscode.window.showInputBox(opts);
+  const setSort = (key: string, value: string | boolean): Thenable<void> =>
+    vscode.workspace.getConfiguration('octave.workspace').update(key, value, vscode.ConfigurationTarget.Global);
   context.subscriptions.push(provider, view,
     vscode.commands.registerCommand('octave.workspace.refresh', () => provider.invalidate()),
     vscode.commands.registerCommand('octave.workspace.show', async (v?: WorkspaceVar) => {
@@ -202,6 +226,42 @@ export function registerWorkspaceView(context: vscode.ExtensionContext, session:
       if (!names.length || busy()) { return; }
       await session.execute(`clear ${names.join(' ')}`);
     }),
+    vscode.commands.registerCommand('octave.workspace.rename', async (v?: WorkspaceVar): Promise<string | undefined> => {
+      if (!v?.topLevel || busy()) { return undefined; }
+      const name = await input({
+        title: `Rename ${v.name}`, prompt: 'New variable name', value: v.name,
+        validateInput: t => renameError(v.name, t.trim(), provider.names),
+      });
+      const to = name?.trim();
+      if (!to || to === v.name) { return undefined; }
+      const bad = renameError(v.name, to, provider.names);
+      if (bad) { void vscode.window.showErrorMessage(`Octave: cannot rename ${v.name}: ${bad}`); return bad; }
+      // One line: `clear` only runs when the copy worked, in whichever frame is current.
+      await session.execute(`${to} = ${v.name}; clear ${v.name}`);
+      return undefined;
+    }),
+    vscode.commands.registerCommand('octave.workspace.edit', async (v?: WorkspaceVar): Promise<string | undefined> => {
+      if (!v?.topLevel || busy()) { return undefined; }
+      const text = await input({
+        title: `Edit ${v.name}`, prompt: 'Octave expression for the new value', value: valueToExpression(v),
+        placeHolder: 'e.g. 42, [1 2 3], "text", zeros(3)', validateInput: t => (t.trim() ? undefined : 'Enter an expression.'),
+      });
+      const expr = text?.trim().replace(/[;\s]+$/, '');
+      if (!expr) { return undefined; }
+      // Assignment is atomic: if the expression fails the variable keeps its value.
+      const run = await session.executeCaptured(`${v.name} = (${expr});`, 30000);
+      if (run.kind === 'busy') { busy(); return undefined; }
+      if (run.errorSeen) {
+        const msg = run.output.split(/\r?\n/).find(l => /^error: /.test(l)) ?? run.output.trim();
+        void vscode.window.showErrorMessage(`Octave: ${v.name} was not changed. ${msg}`);
+        return msg;
+      }
+      return undefined;
+    }),
+    ...(['none', 'name', 'class', 'size'] as SortKey[]).map(k =>
+      vscode.commands.registerCommand(`octave.workspace.sort.${k}`, () => setSort('sort', k))),
+    vscode.commands.registerCommand('octave.workspace.sortDescending', () => setSort('sortDescending', true)),
+    vscode.commands.registerCommand('octave.workspace.sortAscending', () => setSort('sortDescending', false)),
     vscode.commands.registerCommand('octave.workspace.clear', async () => {
       if (session.state === 'exited' || busy()) { return; }
       const ok = await vscode.window.showWarningMessage('Clear all variables from the Octave workspace?', { modal: true }, 'Clear');

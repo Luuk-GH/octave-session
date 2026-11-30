@@ -7,8 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// OCTAVE_IT_BASE: a separate folder (and VS Code instance) per concurrent run.
-const base = process.env.OCTAVE_IT_BASE || path.join(os.tmpdir(), 'octave-it-vscode');
+const base = process.env.OCTAVE_IT_BASE ?? path.join(os.tmpdir(), 'octave-it-vscode');
 const resultFile = path.join(base, 'result.txt');
 fs.mkdirSync(base, { recursive: true });
 fs.rmSync(resultFile, { force: true });

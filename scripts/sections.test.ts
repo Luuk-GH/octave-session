@@ -1,6 +1,6 @@
 // Unit checks for section detection. Run: npm run test:unit
 import * as assert from 'assert';
-import { sectionAt } from '../src/sections';
+import { nextSectionLine, previousSectionLine, sectionAt } from '../src/sections';
 
 const doc = [
   'a = 1;',          // 0  leading implicit section
@@ -23,5 +23,20 @@ assert.deepStrictEqual(sectionAt(startsWithMarker, 3), { start: 2, end: 3, title
 
 assert.deepStrictEqual(sectionAt(['x = 1;'], 0), { start: 0, end: 0, title: '', index: 1 });
 assert.deepStrictEqual(sectionAt([''], 5), { start: 0, end: 0, title: '', index: 1 });
+
+// Navigation: next/previous section start; undefined at the ends.
+assert.strictEqual(nextSectionLine(doc, 0), 2);
+assert.strictEqual(nextSectionLine(doc, 1), 2);
+assert.strictEqual(nextSectionLine(doc, 2), 5);
+assert.strictEqual(nextSectionLine(doc, 4), 5);
+assert.strictEqual(nextSectionLine(doc, 6), undefined);
+assert.strictEqual(previousSectionLine(doc, 6), 2);
+assert.strictEqual(previousSectionLine(doc, 5), 2);
+assert.strictEqual(previousSectionLine(doc, 3), 0);
+assert.strictEqual(previousSectionLine(doc, 2), 0);
+assert.strictEqual(previousSectionLine(doc, 0), undefined);
+assert.strictEqual(nextSectionLine(startsWithMarker, 1), 2);
+assert.strictEqual(previousSectionLine(startsWithMarker, 1), undefined);
+assert.strictEqual(nextSectionLine(['x = 1;'], 0), undefined);
 
 console.log('sections: all assertions passed');

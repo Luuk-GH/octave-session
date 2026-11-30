@@ -17,12 +17,28 @@ export interface HelpResult {
   signatures: string[];
   /** Short description. */
   doc: string;
+  /** The same description as Markdown (texinfoToMarkdown); the webview renders it as text runs, never as HTML. */
+  docMd?: string;
   /** Defining file, when it is an m-file. */
   file?: string;
+  /** Page of Octave's online manual (Octave's own functions only). */
+  docUrl?: string;
 }
+
+/** Settings that change how the webview renders (sent when it loads and when they change). */
+export interface WebviewSettings {
+  /** octave.commandWindow.collapseLongOutput: collapse long output once its command finishes. */
+  collapseLongOutput: boolean;
+  /** octave.commandWindow.historyPopup: Up opens the Command History pop-up (off: Up/Down recall on the line). */
+  historyPopup: boolean;
+}
+
+/** A file or folder name for the completion pop-up; `insert` replaces the name typed after the last separator. */
+export interface PathChoice { label: string; insert: string; folder: boolean; }
 
 /** Extension -> webview. */
 export type ToWebview =
+  | { type: 'config'; settings: WebviewSettings }
   | { type: 'echo'; text: string; prompt: string }
   | { type: 'output'; text: string; stream: 'out' | 'err' }
   | { type: 'info'; text: string }
@@ -32,6 +48,7 @@ export type ToWebview =
   | { type: 'history'; entries: string[] }
   | { type: 'completions'; id: number; items: CompletionItem[] | null }
   | { type: 'help'; id: number; result: HelpResult | null }
+  | { type: 'pathCompletions'; id: number; result: PathChoice[] | null }
   | { type: 'focus' }
   | { type: 'test'; id: number; action: TestAction };
 
@@ -41,9 +58,12 @@ export type FromWebview =
   | { type: 'submit'; code: string }
   | { type: 'stop' }
   | { type: 'complete'; id: number; prefix: string }
+  /** File and folder names for the path typed so far, relative to Octave's current folder (see webview/pathArgs.ts). */
+  | { type: 'completePaths'; id: number; typed: string; quote: '' | "'" | '"' }
   | { type: 'help'; id: number; name: string }
   | { type: 'openFile'; file: string; line?: number }
   | { type: 'openFunction'; name: string; line?: number }
+  | { type: 'openDoc'; url: string }
   | { type: 'clear' }
   | { type: 'testResult'; id: number; result: unknown };
 
@@ -51,12 +71,18 @@ export type FromWebview =
 export type TestAction =
   | { kind: 'snapshot' }
   | { kind: 'type'; text: string }
-  | { kind: 'key'; key: 'Enter' | 'Shift-Enter' | 'ArrowUp' | 'ArrowDown' | 'Escape' | 'Tab' | 'Ctrl-Space' }
+  | { kind: 'key'; key: TestKey }
+  | { kind: 'historyClick'; index: number; double?: boolean; shift?: boolean }
+  | { kind: 'signatureCount' }
   | { kind: 'clickLink'; index: number }
   | { kind: 'toggleCollapse'; index: number }
   | { kind: 'clickStop' }
   | { kind: 'hoverShow'; word: string }
   | { kind: 'hover'; word: string };
+
+/** Keys the test hooks can press (run through the input line's keymaps, as real keys are). */
+export type TestKey = 'Enter' | 'Shift-Enter' | 'ArrowUp' | 'ArrowDown' | 'Escape' | 'Tab' | 'Ctrl-Space' | 'Shift-ArrowUp'
+  | 'Shift-ArrowDown' | 'ArrowRight' | 'ArrowLeft' | 'Backspace' | 'Alt-ArrowUp' | 'Alt-ArrowDown' | 'Home';
 
 /** What a snapshot reports. */
 export interface Snapshot {
@@ -68,7 +94,14 @@ export interface Snapshot {
   links: { text: string; file?: string; func?: string; line?: number }[];
   collapsed: number;       // number of collapsed output blocks
   completions: string[];   // labels in the open completion pop-up
-  tooltip: string;         // text of the open help tooltip / hint
+  tooltip: string;         // text of the signature box (usage forms while typing a call)
   stopVisible: boolean;
   highlighted: string[];   // token classes used in the input line (syntax highlighting)
+  cursor: number;          // cursor offset in the input line
+  historyPopup: string[];  // rows of the open Command History pop-up ("2x cmd" for repeats), oldest first
+  historySelected: string[]; // commands of the selected rows
+  signature: string;       // the signature box's usage form ('' when closed)
+  signatureActive: string; // the parameter shown in bold
+  signatureCount: string;  // "1 of 3" ('' with a single form)
+  signatureDocLink: boolean; // the box's ⓘ opens the documentation
 }

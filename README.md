@@ -14,6 +14,7 @@ Run, the Command Window, the debugger and the Workspace view, so your workspace 
 
 Run the current file (**F5** or ▶), the current `%%` section (**Ctrl+Enter**), or the selection or current line
 (**F9**). Everything runs in the same session, in the base workspace, and shows up in the Command Window.
+**Ctrl+Shift+Enter** runs the section and moves to the next one; **Ctrl+Down/Up** go to the next/previous section.
 
 ![Run File with F5, then the Grades section with Ctrl+Enter, then a selected expression with F9; each run appears in the Octave Command Window](media/gifs/run.gif)
 
@@ -26,12 +27,13 @@ same session that Run, the debugger and the MCP server use: one Octave process, 
 
 - **Output:** select and copy with the mouse, errors in red, warnings in yellow. File paths and the "called from"
   lines of an error are links that open the file at that line. Long outputs collapse once the command finishes
-  (*Show all N lines* expands them). `clc` clears it, and so does the *Clear* button in the title bar.
+  (*Show all N lines* expands them; `octave.commandWindow.collapseLongOutput` turns this off). `clc` clears it, and so does the *Clear* button in the title bar.
 - **Input line** with Octave syntax highlighting: **Enter** runs, **Shift+Enter** adds a line (the block runs as
   one), **↑/↓** recall earlier commands that start with what you typed, **Esc** clears the line.
 - **Completion** pop-up from the live session (variables, struct fields, functions on the path; **Ctrl+Space** or
-  **Tab**), a **help tooltip** when you hover a name (usage, description and the defining file), and the usage of
-  the function you are typing a call to under the input line. These only ask Octave when it is idle.
+  **Tab**), a **help tooltip** when you hover a name (usage, description, the defining file and, for Octave's own
+  functions, a **Documentation** link to the online manual for your version), and the usage of the function you
+  are typing a call to under the input line. These only ask Octave when it is idle.
 - `edit name` and `open name` open scripts and functions (also Octave's own) in the VS Code editor; `edit newname`
   creates `newname.m` in the current folder, and `edit` alone opens a new untitled file.
 - The classic terminal view is still there: *Octave: Show Command Window as Terminal* (or the terminal icon in the
@@ -50,7 +52,7 @@ queues the next command.
 
 Set breakpoints in the gutter. Any run that reaches one stops there, whether from F5, F9 or a call typed in the
 Command Window, and the debug view opens with the call stack, variables, watch and hover. Step with F10/F11 or
-continue with F5; at the `K>>` prompt the Command Window runs commands in the paused function's workspace.
+continue with F5, or run to the cursor with Ctrl+F10; at the `K>>` prompt the Command Window runs commands in the paused function's workspace.
 *Errors* in the Breakpoints view works like `dbstop if error`.
 
 ![F5 stops at a breakpoint in score_summary; stepping over two lines updates the variables; x(1:3) is evaluated at the K>> prompt; continue finishes the run](media/gifs/debug.gif)
@@ -59,8 +61,9 @@ continue with F5; at the `K>>` prompt the Command Window runs commands in the pa
 
 The *Octave* icon in the activity bar shows the variables of the session (of the current frame while debugging)
 with their values; hover for size and class. Expand structs, cells and matrices. Right-click to show a variable in
-the Command Window, copy its value or delete it; the title bar refreshes or clears the workspace. It updates after
-every command.
+the Command Window, copy its value, **Rename** it (F2), **Edit Value…** (type any Octave expression, such as
+`[1 2 3]*2`) or delete it. The title bar sorts (name, class, size or Octave's order), refreshes or clears the
+workspace. It updates after every command, and works on the paused function's workspace while debugging.
 
 ![The Workspace view lists the session's variables; the struct s is expanded; a new field added in the Command Window appears in the view](media/gifs/workspace.gif)
 
@@ -68,6 +71,10 @@ every command.
 
 - **Completion and signature help in the editor** from the live session: functions on the path, workspace
   variables, struct fields, and argument hints from Octave's help text and your own function declarations.
+- **Hover help in the editor:** hover a function for its usage and description, with links to its file and its
+  manual page; hover a variable for its size and class (`octave.editorHover`).
+- **Explorer folder menu:** right-click a folder → *Octave* to add it (with or without subfolders) to the Octave
+  path or make it the current folder.
 - **Language support:** syntax highlighting, outline and breadcrumbs (functions, `%%` sections, classdef members),
   folding, auto-indent, and separator lines above `%%` sections.
 - **MCP server for AI agents** (optional): Claude Code, Copilot, Cursor and other agents can use the same live
@@ -97,6 +104,10 @@ or run `code --install-extension octave-session-<version>.vsix`. Then open a `.m
 | `octave.executable` | auto-detect | `octave-gui.exe`/`octave-cli.exe`, an Octave install folder, or a command on `PATH`. Per machine (not synced). |
 | `octave.startupCommands` | `[]` | Commands run when a session starts, e.g. `["pkg load signal"]`. |
 | `octave.commandWindow.view` | `webview` | Which Command Window opens: `webview` (the panel view with links, completion and help) or `terminal` (the raw Octave terminal; closing it ends the session). |
+| `octave.commandWindow.collapseLongOutput` | `true` | Collapse long output once its command finishes. |
+| `octave.editorHover` | `true` | Hover help for functions and variables in `.m` files. |
+| `octave.workspace.sort` | `name` | Workspace view order: `name`, `class`, `size` or `none` (Octave's order). |
+| `octave.workspace.sortDescending` | `false` | Reverse the Workspace view order. |
 | `octave.sectionSeparators` | `true` | Lines above `%%` sections. |
 | `octave.mcp.enabled` | `false` | Run the MCP server for AI agents (see below). Per machine. |
 | `octave.mcp.port` | `39217` | Preferred MCP port; the next 10 ports are tried if it is taken. Per machine. |

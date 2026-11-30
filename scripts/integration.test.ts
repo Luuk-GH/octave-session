@@ -6,6 +6,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { OctaveExtensionApi } from '../src/extension';
 
+const EOL = '\n';
+const fwd = (p: string) => p.split(path.sep).join('/');
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const results: string[] = [];
 let failures = 0;
@@ -54,6 +56,41 @@ export async function run(): Promise<void> {
     await vscode.commands.executeCommand('octave.runSection');
     check('Run Section: only the cursor section ran', (await probe('total')) === '10', await probe('total'));
     check('Run Section: earlier sections not run', (await probe('exist("a")')) === '0');
+
+
+    // Run Section and Advance, section navigation (sections_demo.m: markers on lines 4, 8, 15; 0-based 3, 7, 14)
+    await api.session.execute('clear all; a = 1;');
+    demo.selection = new vscode.Selection(4, 0, 4, 0);
+    await vscode.commands.executeCommand('octave.runSectionAndAdvance');
+    check('Run Section and Advance: section ran', (await probe('b')) === '2', await probe('b'));
+    check('Run Section and Advance: cursor on the next section', demo.selection.active.line === 7 && demo.selection.active.character === 0, String(demo.selection.active.line));
+    check('Run Section and Advance: next section not run yet', (await probe('exist("total")')) === '0');
+    demo.selection = new vscode.Selection(16, 0, 16, 0);
+    await api.session.execute('clear x');
+    await vscode.commands.executeCommand('octave.runSectionAndAdvance');
+    check('Run Section and Advance: last section runs, cursor stays', (await probe('exist("x")')) === '1' && demo.selection.active.line === 16, `${demo.selection.active.line}`);
+    demo.selection = new vscode.Selection(0, 0, 0, 0);
+    const gotoLines: number[] = [];
+    for (const c of ['octave.nextSection', 'octave.nextSection', 'octave.nextSection', 'octave.previousSection', 'octave.previousSection', 'octave.previousSection', 'octave.previousSection']) {
+      await vscode.commands.executeCommand(c);
+      gotoLines.push(demo.selection.active.line);
+    }
+    check('section navigation: next/previous', JSON.stringify(gotoLines) === '[3,7,14,7,3,0,0]', JSON.stringify(gotoLines));
+
+    // Explorer folder commands (paths with an apostrophe test the quoting)
+    const dirA = path.join(fs.realpathSync.native(os.tmpdir()), `octave-it-dir-${process.pid}`, "it o'dir");
+    const dirSub = path.join(dirA, 'sub');
+    fs.mkdirSync(dirSub, { recursive: true });
+    fs.writeFileSync(path.join(dirA, 'zz_itfn_a.m'), 'function r = zz_itfn_a()' + EOL + ' r = 1;' + EOL + 'end' + EOL);
+    fs.writeFileSync(path.join(dirSub, 'zz_itfn_b.m'), 'function r = zz_itfn_b()' + EOL + ' r = 2;' + EOL + 'end' + EOL);
+    await vscode.commands.executeCommand('octave.addFolderToPath', vscode.Uri.file(dirA));
+    check('Explorer: Add Folder to Octave Path', (await probe('exist("zz_itfn_a")')) === '2' && (await probe('exist("zz_itfn_b")')) === '0');
+    await vscode.commands.executeCommand('octave.addFolderAndSubfoldersToPath', vscode.Uri.file(dirA));
+    check('Explorer: Add Folder and Subfolders', (await probe('exist("zz_itfn_b")')) === '2');
+    await vscode.commands.executeCommand('octave.cdToFolder', vscode.Uri.file(dirSub));
+    check('Explorer: Change Current Folder Here', fwd(await probe('pwd()')).toLowerCase() === fwd(dirSub).toLowerCase(), await probe('pwd()'));
+    await api.session.execute(`cd("${fwd(testDir)}"); rmpath(genpath("${fwd(dirA)}"))`);
+    fs.rmSync(path.dirname(dirA), { recursive: true, force: true });
 
     // Run Selection: single line
     await api.session.execute('a = 10;');
@@ -217,6 +254,36 @@ export async function run(): Promise<void> {
     await vscode.window.showTextDocument(demoUri);
     await timeout(Promise.resolve(vscode.commands.executeCommand('octave.runFile')), 30000);
     check('debugger: no stop without breakpoints', !events.slice(n).some(e => e.event === 'stopped') && (await probe('total')) === '42', await probe('total'));
+
+    // Run to Cursor: VS Code adds a temporary breakpoint (setBreakpoints while stopped), continues, then removes it
+    vscode.debug.addBreakpoints([bp(demoUri, 3)]);
+    await sleep(1000);
+    const rtcEditor = await vscode.window.showTextDocument(demoUri);
+    n = events.length;
+    void vscode.commands.executeCommand('octave.runFile');
+    ev = await stoppedAfter(n);
+    check('run to cursor: first stop at the breakpoint', !!ev && ev.body?.reason === 'breakpoint');
+    const rtcDs = await waitFor(() => vscode.debug.activeDebugSession?.type === 'octave' && vscode.debug.activeDebugSession);
+    if (rtcDs) {
+      rtcEditor.selection = new vscode.Selection(9, 0, 9, 0);   // "a = a + k;" in the loop (line 10)
+      n = events.length;
+      await vscode.commands.executeCommand('editor.debug.action.runToCursor');
+      ev = await stoppedAfter(n);
+      const st = await rtcDs.customRequest('stackTrace', { threadId: 1 });
+      check('run to cursor: stops at the cursor line', !!ev && st.stackFrames[0]?.name === 'debug_demo' && st.stackFrames[0]?.line === 10, `${JSON.stringify(ev?.body)} ${JSON.stringify(st.stackFrames[0])}`);
+      check('run to cursor: a = 1 so far', (await probe('a')) === '1', await probe('a'));
+      await sleep(1000);
+      check('run to cursor: temporary breakpoint removed', !api.session.breakpoints.has(demoUri.fsPath, 10) && api.session.breakpoints.has(demoUri.fsPath, 3));
+      // Continue must now run to the end instead of stopping in the loop again
+      const rtcEnded = new Promise<void>(res => { const d = vscode.debug.onDidTerminateDebugSession(() => { d.dispose(); res(); }); });
+      n = events.length;
+      await rtcDs.customRequest('continue', { threadId: 1 });
+      check('run to cursor: continue finishes the run', (await timeout(rtcEnded, 15000)) !== 'timeout' && !events.slice(n).some(e => e.event === 'stopped'));
+    } else {
+      check('run to cursor: debug session attached', false);
+    }
+    vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+    await waitFor(() => api.session.state === 'idle', 8000);
 
     // An edited and saved file runs its new content right away
     const staleUri = vscode.Uri.file(path.join(testDir, 'it_stale_tmp.m'));
@@ -433,6 +500,114 @@ export async function run(): Promise<void> {
       }, 10000);
       check('workspace view: Delete clears the variable and refreshes', !!after && (await probe('exist("ws_num")')) === '0');
       await api.session.execute('clear ws_mat ws_s ws_c');
+
+      // Rename, Edit Value and Sort (input boxes are answered through the test hook)
+      const asked: any[] = [];
+      const answer = (text: string | undefined) => { api.workspace.testInput = o => { asked.push({ value: o.value, bad: o.validateInput?.(text ?? 'ok') }); return text; }; };
+      const roots2 = async (want: (r: any[]) => boolean) => waitForAsync(async () => {
+        await vscode.commands.executeCommand('octave.workspace.focus');  // the debugger may have switched the side bar
+        api.workspace.invalidate();
+        const r = await api.workspace.getChildren();
+        return want(r) ? r : undefined;
+      }, 10000) as Promise<any[] | undefined>;
+      const find = (r: any[] | undefined, n: string) => r?.find(v => v.name === n);
+      await api.session.execute('clear all; rn_a = 5; rn_b = [1 2 3]; rn_txt = "hello"; rn_big = zeros(20,20); rn_s.f = 1; rn_h = @(x) x + 1;');
+      let r = await roots2(x => !!find(x, 'rn_h'));
+      check('workspace edit: default sort is by name', r?.map(v => v.name).join(',') === 'rn_a,rn_b,rn_big,rn_h,rn_s,rn_txt', r?.map(v => v.name).join(','));
+
+      answer('rn_c');
+      await vscode.commands.executeCommand('octave.workspace.rename', find(r, 'rn_a'));
+      r = await roots2(x => !!find(x, 'rn_c'));
+      check('workspace edit: rename moves the value', !!r && !find(r, 'rn_a') && find(r, 'rn_c')?.value === '5' && asked[0].value === 'rn_a' && asked[0].bad === undefined,
+        JSON.stringify(r?.map(v => v.name)));
+      let msg: any;
+      answer('rn_b');
+      msg = await vscode.commands.executeCommand('octave.workspace.rename', find(r, 'rn_c'));
+      check('workspace edit: rename onto an existing variable is refused', /already exists/.test(String(msg)) && /already exists/.test(asked[asked.length - 1].bad) && (await probe('rn_c')) === '5' && (await probe('rn_b')) === '1  2  3', String(msg));
+      answer('while');
+      msg = await vscode.commands.executeCommand('octave.workspace.rename', find(r, 'rn_c'));
+      check('workspace edit: rename to a keyword is refused', /keyword/.test(String(msg)) && /keyword/.test(asked[asked.length - 1].bad) && (await probe('exist("rn_c")')) === '1', String(msg));
+      check('workspace edit: Command Window echoed the rename', /rn_c = rn_a; clear rn_a/.test(api.session.terminalText()));
+
+      answer(undefined);
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      check('workspace edit: edit prefills the value (row vector)', asked[asked.length - 1].value === '[1 2 3]', JSON.stringify(asked[asked.length - 1]));
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_txt'));
+      check('workspace edit: edit prefills char row', asked[asked.length - 1].value === '"hello"', JSON.stringify(asked[asked.length - 1]));
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_big'));
+      check('workspace edit: no prefill for big matrices', asked[asked.length - 1].value === '', JSON.stringify(asked[asked.length - 1]));
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_h'));
+      check('workspace edit: edit prefills function handle', asked[asked.length - 1].value === '@(x) x + 1', JSON.stringify(asked[asked.length - 1]));
+
+      answer('[4 5 6] * 2;');
+      msg = await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      r = await roots2(x => find(x, 'rn_b')?.value === '[8 10 12]');
+      check('workspace edit: edit value runs the expression', !!r && msg === undefined, JSON.stringify(find(r, 'rn_b')));
+      answer('"new text"');
+      await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_txt'));
+      r = await roots2(x => find(x, 'rn_txt')?.value === '"new text"');
+      check('workspace edit: edit char value', !!r);
+
+      answer('no_such_function_xyz(1)');
+      msg = await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      check('workspace edit: invalid expression reports the error and keeps the value', /error: /.test(String(msg)) && (await probe('rn_b')) === '8  10  12', String(msg));
+      answer('1 +* 2');
+      msg = await vscode.commands.executeCommand('octave.workspace.edit', find(r, 'rn_b'));
+      check('workspace edit: parse error keeps the value', /error: /.test(String(msg)) && (await probe('rn_b')) === '8  10  12', String(msg));
+      check('workspace edit: session still works after errors', api.session.state === 'idle' && (await probe('1+1')) === '2', api.session.state);
+
+      // Sort
+      await api.session.execute('clear all; s_b = 1; s_A = [1 2 3; 4 5 6]; s_c = "abcde"; s_d = {1}; s_e = true;');
+      const order = async (key: string | undefined, desc = false) => {
+        await cfg.update('workspace.sort', key, vscode.ConfigurationTarget.Global);
+        await vscode.commands.executeCommand(desc ? 'octave.workspace.sortDescending' : 'octave.workspace.sortAscending');
+        const rr = await roots2(x => x.length === 5);
+        return rr?.map(v => v.name).join(',');
+      };
+      check('workspace sort: name', (await order('name')) === 's_A,s_b,s_c,s_d,s_e');
+      check('workspace sort: name, descending', (await order('name', true)) === 's_e,s_d,s_c,s_b,s_A');
+      { const o = await order('class'); check('workspace sort: class', o === 's_d,s_c,s_A,s_b,s_e', o); }
+      { const o = await order('size'); check('workspace sort: size', o === 's_b,s_d,s_e,s_c,s_A', o); }
+      check('workspace sort: Octave order (none)', (await order('none')) === (await roots2(x => x.length === 5))?.map(v => v.name).join(','));
+      await vscode.commands.executeCommand('octave.workspace.sort.name');
+      await sleep(300);
+      check('workspace sort: command writes the setting', vscode.workspace.getConfiguration('octave.workspace').get('sort') === 'name');
+      await cfg.update('workspace.sort', undefined, vscode.ConfigurationTarget.Global);
+      await cfg.update('workspace.sortDescending', undefined, vscode.ConfigurationTarget.Global);
+      await api.session.execute('clear all');
+
+      // Edit / rename while stopped in the debugger (variables of the current frame)
+      vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+      vscode.debug.addBreakpoints([bp(helperUri, 4)]);
+      await sleep(500);
+      await vscode.window.showTextDocument(demoUri);
+      const nEv = events.length;
+      void vscode.commands.executeCommand('octave.runFile');
+      await stoppedAfter(nEv);
+      const dsw = await waitFor(() => vscode.debug.activeDebugSession?.type === 'octave' && vscode.debug.activeDebugSession);
+      await vscode.commands.executeCommand('octave.workspace.focus');  // starting the debugger switches the side bar away
+      const rd = await roots2(x => !!find(x, 'scale'));
+      check('workspace edit: debugger frame variables shown', !!dsw && !!rd && !find(rd, 'b'), JSON.stringify(rd?.map(v => v.name)));
+      if (dsw && rd) {
+        answer('scale_new');
+        await vscode.commands.executeCommand('octave.workspace.rename', find(rd, 'scale'));
+        let rf = await roots2(x => !!find(x, 'scale_new'));
+        check('workspace edit: rename in the debug frame', !!rf && !find(rf, 'scale') && find(rf, 'scale_new')?.value === '2', JSON.stringify(rf?.map(v => `${v.name}=${v.value}`)));
+        answer('9');
+        await vscode.commands.executeCommand('octave.workspace.edit', find(rf, 'scale_new'));
+        rf = await roots2(x => find(x, 'scale_new')?.value === '9');
+        check('workspace edit: edit value in the debug frame', !!rf && api.session.state === 'debug', api.session.state);
+        answer('nope_xyz');
+        msg = await vscode.commands.executeCommand('octave.workspace.edit', find(rf, 'scale_new'));
+        check('workspace edit: error at the debugger prompt keeps debugging', /error: /.test(String(msg)) && api.session.state === 'debug', `${msg} ${api.session.state}`);
+        const endedW = new Promise<void>(res => { const d = vscode.debug.onDidTerminateDebugSession(() => { d.dispose(); res(); }); });
+        await vscode.debug.stopDebugging(dsw);
+        await timeout(endedW, 10000);
+        await waitFor(() => api.session.state === 'idle', 5000);
+      }
+      vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+      api.workspace.testInput = undefined;
+      await api.session.execute('clear all');
     }
 
     // ---------------- MCP server ----------------
@@ -546,6 +721,53 @@ export async function run(): Promise<void> {
     }
     check('mcp: server stops when the setting is restored', !!(await waitFor(() => api.mcp.port === undefined, 5000)), `port ${api.mcp.port}`);
 
+    // ---------------- Editor hover ----------------
+    {
+      const hdoc = await vscode.workspace.openTextDocument(path.join(testDir, 'hover_demo.m'));
+      await vscode.window.showTextDocument(hdoc);
+      await api.session.execute('zz_hover = ones(3, 4);');
+      const hoverAt = async (lineStart: string, word: string, nth = 0): Promise<string> => {
+        const line = [...Array(hdoc.lineCount).keys()].find(l => hdoc.lineAt(l).text.startsWith(lineStart))!;
+        const text = hdoc.lineAt(line).text;
+        let col = -1;
+        for (let k = 0; k <= nth; k++) { col = text.indexOf(word, col + 1); }
+        const hovers = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', hdoc.uri,
+          new vscode.Position(line, col + 1));
+        return (hovers ?? []).flatMap(h => h.contents.map(c => typeof c === 'string' ? c : c.value)).join('\n');
+      };
+      let h = await hoverAt('y = linspace', 'linspace');
+      check('editor hover: builtin usage', /linspace \(\s*\w+, \w+/.test(h), h);
+      check('editor hover: builtin description (Markdown)', /linearly spaced/.test(h) && /\*\w+\*/.test(h), h);
+      const url = /\((command:octave\.openDocumentation\?[^ )]+) "(https:\/\/docs\.octave\.org\/[^"]+)"\)/.exec(h);
+      check('editor hover: Documentation link', !!url && /^https:\/\/docs\.octave\.org\/v11\.1\.0\/\S+\.html#index-linspace$/.test(url[2]), h);
+      if (url) {
+        const [page, anchor] = url[2].replace(/^https:\/\/docs\.octave\.org\/[^/]+\//, '').split('#');
+        const local = path.join('C:\\Program Files\\GNU Octave\\Octave-11.1.0\\mingw64\\share\\doc\\octave\\octave.html', page);
+        const html = fs.existsSync(local) ? fs.readFileSync(local, 'utf8') : '';
+        check('doc link: page and anchor exist in the local manual', html.includes(`id="${anchor}"`), local);
+      }
+      h = await hoverAt('y = linspace', 'linspace', 1);
+      check('editor hover: nothing in comments', h === '', h);
+      h = await hoverAt("s = 'linspace'", 'linspace');
+      check('editor hover: nothing in strings', h === '', h);
+      h = await hoverAt('st.linspace', 'linspace');
+      check('editor hover: nothing on struct fields', h === '', h);
+      h = await hoverAt('z = debug_helper', 'debug_helper');
+      check('editor hover: user function usage and description',
+        /out = debug_helper\s*\(x, m\)/.test(h) && /Helper for debug/.test(h), h);
+      check('editor hover: user function file link, no Documentation link',
+        /\[debug\\?_helper\\?\.m\]\(file:\/\/\/[^)]*debug_helper\.m/.test(h) && !/Documentation/.test(h), h);
+      h = await hoverAt('w = local_twice', 'local_twice');
+      check('editor hover: local function declaration', /r = local_twice\(v\)/.test(h) && /in this file/.test(h), h);
+      h = await hoverAt('q = zz_hover', 'zz_hover');
+      check('editor hover: workspace variable size and class', /3x4 double/.test(h), h);
+      await cfg.update('editorHover', false, vscode.ConfigurationTarget.Global);
+      h = await hoverAt('y = linspace', 'linspace');
+      check('editor hover: off with octave.editorHover = false', h === '', h);
+      await cfg.update('editorHover', undefined, vscode.ConfigurationTarget.Global);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    }
+
     // ---------------- HTML Command Window (webview) ----------------
     {
       const cw = api.commandWindow;
@@ -562,7 +784,8 @@ export async function run(): Promise<void> {
         while (Date.now() < end) { s = await snap(); if (s && f(s)) { return s; } await sleep(150); }
         return s;
       };
-      const clearInput = async () => { for (let i = 0; i < 3 && (await snap())?.input; i++) { await key('Escape'); } };
+      // Esc closes a pop-up (completion, history, signature box) first, then clears the line.
+      const clearInput = async () => { for (let i = 0; i < 5 && (await snap())?.input; i++) { await key('Escape'); } };
       const submit = async (code: string, settle: (s: any) => boolean = s => s.mode === 'ready') => {
         await type(code);
         await key('Enter');
@@ -617,6 +840,19 @@ export async function run(): Promise<void> {
       check('command window: "Show all" expands it', s?.collapsed === 0, String(s?.collapsed));
       s = await submit('disp(1:3)');
       check('command window: short output is not collapsed', s?.collapsed === 0, String(s?.collapsed));
+      // octave.commandWindow.collapseLongOutput = false: long output stays expanded (applied without reloading).
+      await cfg.update('commandWindow.collapseLongOutput', false, vscode.ConfigurationTarget.Global);
+      await sleep(300);
+      // (not disp: the history checks below expect disp(1:3) to be the last disp command)
+      s = await submit('zz_long = (1:121)\'', x => /\b121\b/.test(x.text) && x.mode === 'ready');
+      await sleep(800);
+      s = await snap();
+      check('command window: collapseLongOutput=false keeps long output expanded', s?.collapsed === 0, String(s?.collapsed));
+      await cfg.update('commandWindow.collapseLongOutput', undefined, vscode.ConfigurationTarget.Global);
+      await sleep(300);
+      s = await submit('zz_long = (1:122)\'', x => /\b122\b/.test(x.text) && x.mode === 'ready');
+      s = await until(x => x.collapsed > 0, 3000);
+      check('command window: collapsing resumes when the setting is restored', s?.collapsed === 1, String(s?.collapsed));
 
       // Shift+Enter: multi-line input runs as one block.
       await type('zz_s = 0;');
@@ -628,7 +864,9 @@ export async function run(): Promise<void> {
       await until(x => x.mode === 'ready' && x.input === '');
       check('command window: multi-line input runs', (await probe('zz_s')) === '10', await probe('zz_s'));
 
-      // History: Up/Down filtered by the typed prefix.
+      // History with octave.commandWindow.historyPopup = false: Up/Down recall on the line, filtered by the typed prefix.
+      await cfg.update('commandWindow.historyPopup', false, vscode.ConfigurationTarget.Global);
+      await sleep(400);
       await type('zz_c');
       await key('ArrowUp');
       s = await snap();
@@ -641,6 +879,103 @@ export async function run(): Promise<void> {
       await key('ArrowUp');
       s = await snap();
       check('command window: prefix filter skips other commands', s?.input === 'disp(1:3)', JSON.stringify(s?.input));
+      check('command window: no history pop-up with historyPopup = false', s?.historyPopup?.length === 0, JSON.stringify(s?.historyPopup));
+      await clearInput();
+      await cfg.update('commandWindow.historyPopup', undefined, vscode.ConfigurationTarget.Global);
+      await sleep(400);
+
+      // Command History pop-up (default): Up lists earlier commands that start with what is typed.
+      const hp = `zz_h${Date.now() % 100000}`;   // unique per run: the history is kept across runs
+      for (const c of [`${hp}a = 1`, `${hp}b = 2`, `${hp}b = 2`, `${hp}c = 3`]) { await submit(c, x => x.mode === 'ready' && x.input === ''); }
+      await type(hp);
+      await key('ArrowUp');
+      s = await snap();
+      check('history pop-up: Up lists matching commands, repeats once as 2x, newest selected',
+        JSON.stringify(s?.historyPopup) === JSON.stringify([`${hp}a = 1`, `2x ${hp}b = 2`, `${hp}c = 3`])
+        && JSON.stringify(s?.historySelected) === JSON.stringify([`${hp}c = 3`]) && s?.input === hp,
+        JSON.stringify({ rows: s?.historyPopup, sel: s?.historySelected, input: s?.input }));
+      await type('b');
+      s = await snap();
+      check('history pop-up: typing right after Up narrows the list', JSON.stringify(s?.historyPopup) === JSON.stringify([`2x ${hp}b = 2`]) && s?.input === `${hp}b`,
+        JSON.stringify({ rows: s?.historyPopup, input: s?.input }));
+      await key('Escape');
+      s = await snap();
+      check('history pop-up: Esc closes it and keeps the line', s?.historyPopup?.length === 0 && s?.input === `${hp}b`, JSON.stringify({ rows: s?.historyPopup, input: s?.input }));
+      await clearInput();
+
+      // Shift+Up selects several; Enter runs them in order, each as its own command.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      await key('Shift-ArrowUp');
+      s = await snap();
+      check('history pop-up: Shift+Up selects several', JSON.stringify(s?.historySelected) === JSON.stringify([`${hp}a = 1`, `${hp}b = 2`]), JSON.stringify(s?.historySelected));
+      await api.session.query(`clear ${hp}a ${hp}b`);
+      await key('Enter');
+      s = await until(x => x.mode === 'ready' && x.text.lastIndexOf(`>> ${hp}b = 2`) > x.text.lastIndexOf(`>> ${hp}c = 3`) && x.text.lastIndexOf(`>> ${hp}a = 1`) > x.text.lastIndexOf(`>> ${hp}c = 3`), 15000);
+      const ia = s?.text.lastIndexOf(`>> ${hp}a = 1`) ?? -1, ib = s?.text.lastIndexOf(`>> ${hp}b = 2`) ?? -1;
+      check('history pop-up: Enter runs the selected commands in order', ia >= 0 && ib > ia && s?.input === '' && s?.historyPopup?.length === 0, `${ia} ${ib} ${JSON.stringify(s?.input)}`);
+      check('history pop-up: the commands ran in the session', (await probe(`${hp}a + 10*${hp}b`)) === '21', await probe(`${hp}a + 10*${hp}b`));
+
+      // Right puts the selection on the line; Left too, with the cursor at the start.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      s = await snap();
+      const pick = s?.historySelected?.[0];
+      await key('ArrowRight');
+      s = await snap();
+      check('history pop-up: Right puts the selected command on the line', !!pick && s?.input === pick && s?.cursor === pick.length && s?.historyPopup?.length === 0,
+        JSON.stringify({ pick, input: s?.input, cursor: s?.cursor }));
+      await clearInput();
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowLeft');
+      s = await snap();
+      check('history pop-up: Left puts it on the line with the cursor at the start', s?.input === `${hp}b = 2` && s?.cursor === 0, JSON.stringify({ input: s?.input, cursor: s?.cursor }));
+      await clearInput();
+      // After moving with Up/Down, typing edits the selected command on the line.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      await type('0');
+      s = await snap();
+      check('history pop-up: typing after moving edits the command on the line', s?.input === `${hp}a = 10` && s?.historyPopup?.length === 0, JSON.stringify({ input: s?.input, rows: s?.historyPopup }));
+      await clearInput();
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowUp');
+      await key('Backspace');
+      s = await snap();
+      check('history pop-up: Backspace after moving edits the command', s?.input === `${hp}a = ` && s?.historyPopup?.length === 0, JSON.stringify(s?.input));
+      await clearInput();
+      // Down past the newest row closes it; a double-click runs a row.
+      await type(hp);
+      await key('ArrowUp');
+      await key('ArrowDown');
+      s = await snap();
+      check('history pop-up: Down past the newest closes it', s?.historyPopup?.length === 0 && s?.input === hp, JSON.stringify({ rows: s?.historyPopup, input: s?.input }));
+      await key('ArrowUp');
+      s = await snap();
+      const cRow = (s?.historyPopup ?? []).lastIndexOf(`${hp}c = 3`);
+      await api.session.query(`clear ${hp}c`);
+      await cw.test({ kind: 'historyClick', index: cRow, double: true });
+      await until(x => x.mode === 'ready' && x.historyPopup.length === 0, 8000);
+      await sleep(500);
+      check('history pop-up: double-click runs the command', cRow >= 0 && (await probe(`${hp}c`)) === '3', `${cRow} ${await probe(`exist("${hp}c")`)}`);
+      // A multi-line command shows as one row.
+      await type(`${hp}m = 1;`);
+      await key('Shift-Enter');
+      await type(`${hp}m = ${hp}m + 1;`);
+      await key('Enter');
+      await until(x => x.mode === 'ready' && x.input === '');
+      await type(`${hp}m`);
+      await key('ArrowUp');
+      s = await snap();
+      check('history pop-up: a multi-line command is one row', JSON.stringify(s?.historyPopup) === JSON.stringify([`${hp}m = 1; …`]), JSON.stringify(s?.historyPopup));
+      await key('Tab');
+      s = await snap();
+      check('history pop-up: Tab puts the whole multi-line command on the line', s?.input === `${hp}m = 1;\n${hp}m = ${hp}m + 1;`, JSON.stringify(s?.input));
       await clearInput();
 
       // Syntax highlighting in the input line.
@@ -670,10 +1005,98 @@ export async function run(): Promise<void> {
       // Help: tooltip text and the function hint while typing a call.
       const hover = await cw.test({ kind: 'hover', word: 'strsplit' });
       check('command window: help tooltip from help/which', /strsplit \(/.test(hover ?? '') && /strsplit\.m/i.test(hover ?? ''), String(hover));
+      check('command window: help tooltip has a Documentation link', /Documentation/.test(hover ?? ''), String(hover));
+      const userHover = await cw.test({ kind: 'hover', word: 'debug_helper' });
+      check('command window: no Documentation link for your own functions', /debug_helper/.test(userHover ?? '') && !/Documentation/.test(userHover ?? ''), String(userHover));
+      check('command window: help tooltip renders Texinfo (no raw @code{...})', !/@[a-z]+\{/.test(hover ?? ''), String(hover));
       await type('linspace(');
       s = await until(x => /linspace/.test(x.tooltip), 5000);
       check('command window: usage hint while typing a call', /linspace \(/.test(s?.tooltip ?? ''), s?.tooltip);
+
+      // Signature box: usage forms, the argument at the cursor in bold, Alt+Down / a click switch forms, Esc closes.
+      s = await until(x => x.signatureActive === 'start', 5000);
+      check('signature box: forms from the help, first argument in bold', /linspace \(start, end/.test(s?.signature ?? '') && /^1 of \d+$/.test(s?.signatureCount ?? ''),
+        JSON.stringify({ sig: s?.signature, active: s?.signatureActive, count: s?.signatureCount }));
+      check('signature box: Documentation link for a builtin', s?.signatureDocLink === true);
+      await type('0, ');
+      s = await until(x => x.signatureActive === 'end', 5000);
+      check('signature box: a comma moves the bold argument', s?.signatureActive === 'end', JSON.stringify({ sig: s?.signature, active: s?.signatureActive }));
+      await type('max(1, 2), ');
+      s = await until(x => x.signatureActive === 'n', 5000);
+      check('signature box: nested call ignored; picks the form with enough arguments', s?.signatureActive === 'n' && /\(start, end, n\)/.test(s?.signature ?? ''),
+        JSON.stringify({ sig: s?.signature, active: s?.signatureActive, count: s?.signatureCount }));
+      const form1 = s?.signature, count1 = s?.signatureCount;
+      await key('Alt-ArrowDown');
+      s = await snap();
+      check('signature box: Alt+Down shows the next form', !!s?.signature && s.signature !== form1 && s.signatureCount !== count1,
+        JSON.stringify({ before: [form1, count1], after: [s?.signature, s?.signatureCount] }));
+      const count2 = s?.signatureCount;
+      await cw.test({ kind: 'signatureCount' });
+      s = await snap();
+      check('signature box: a click on "N of M" switches forms', !!s?.signatureCount && s.signatureCount !== count2, JSON.stringify([count2, s?.signature, s?.signatureCount]));
+      await type('m');   // the chosen form is kept while typing in the same call
+      await sleep(400);
+      await key('Escape');
+      s = await snap();
+      check('signature box: Esc closes it and keeps the line', s?.signature === '' && s?.input === 'linspace(0, max(1, 2), m', JSON.stringify({ sig: s?.signature, input: s?.input }));
+      await type(', ');
+      await sleep(500);
+      s = await snap();
+      check('signature box: stays closed for that call', s?.signature === '', s?.signature);
       await clearInput();
+      await type('max(');
+      s = await until(x => /max/.test(x.signature), 5000);
+      check('signature box: shows again for the next call', /max \(/.test(s?.signature ?? ''), s?.signature);
+      await clearInput();
+      s = await snap();
+      check('signature box: closes when the call is gone', s?.signature === '', s?.signature);
+
+      // File and folder names in path arguments, listed in Octave's current folder (folders first).
+      const pathDir = path.join(fs.realpathSync.native(os.tmpdir()), `octave-it-paths-${process.pid}`);
+      fs.mkdirSync(path.join(pathDir, 'alpha_dir'), { recursive: true });
+      fs.mkdirSync(path.join(pathDir, 'beta_dir'), { recursive: true });
+      fs.writeFileSync(path.join(pathDir, 'alpha_dir', 'inner_file.txt'), 'x');
+      fs.writeFileSync(path.join(pathDir, 'alpha_file.m'), 'x = 1;\n');
+      fs.writeFileSync(path.join(pathDir, 'beta.mat'), '');
+      const oldCwd = await probe('pwd');
+      await submit(`cd('${fwd(pathDir)}')`);
+      await type("load('");
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: load(\' lists the current folder, folders first',
+        JSON.stringify(s?.completions) === JSON.stringify(['alpha_dir\\', 'beta_dir\\', 'alpha_file.m', 'beta.mat']), JSON.stringify(s?.completions));
+      await type('al');
+      s = await until(x => x.completions.length === 2, 3000);
+      check('path completion: typing narrows the list', JSON.stringify(s?.completions) === JSON.stringify(['alpha_dir\\', 'alpha_file.m']), JSON.stringify(s?.completions));
+      await sleep(200);
+      await key('Tab');
+      s = await until(x => x.input === "load('alpha_dir\\" && x.completions.length > 0, 5000);
+      check('path completion: accepting a folder lists what is inside', s?.input === "load('alpha_dir\\" && JSON.stringify(s?.completions) === JSON.stringify(['inner_file.txt']),
+        JSON.stringify({ input: s?.input, c: s?.completions }));
+      await sleep(200);
+      await key('Enter');
+      s = await snap();
+      check('path completion: Enter accepts a file name', s?.input === "load('alpha_dir\\inner_file.txt", JSON.stringify(s?.input));
+      await clearInput();
+      await type('cd b');
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: command syntax (cd b)', JSON.stringify(s?.completions) === JSON.stringify(['beta_dir\\', 'beta.mat']), JSON.stringify(s?.completions));
+      await clearInput();
+      await type('x = fileread("alpha_dir/');
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: a folder typed so far ("/" in double quotes)', JSON.stringify(s?.completions) === JSON.stringify(['inner_file.txt']), JSON.stringify(s?.completions));
+      await clearInput();
+      await type('cd ../octave-it-paths-');
+      s = await until(x => x.completions.length > 0, 5000);
+      check('path completion: relative to .. lists the parent folder', (s?.completions ?? []).includes(`octave-it-paths-${process.pid}/`), JSON.stringify((s?.completions ?? []).slice(0, 5)));
+      await clearInput();
+      await type("disp('al");
+      await key('Ctrl-Space');
+      await sleep(600);
+      s = await snap();
+      check('path completion: not in other functions\' strings', s?.completions?.length === 0, JSON.stringify(s?.completions));
+      await clearInput();
+      await submit(`cd('${fwd(oldCwd)}')`);
+      fs.rmSync(pathDir, { recursive: true, force: true });
 
       // While a command runs: Stop is shown, Enter queues, completion is not asked.
       await type('zz_t = tic; while toc(zz_t) < 30, end');
