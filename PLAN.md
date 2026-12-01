@@ -51,3 +51,7 @@ The gap: every existing tool starts its own process. None of them offers a share
 ## To do later
 - **Agent skills for the MCP server** (first version: `agent-toolkit/`, plugin `octave-core` with run-code, debugging, testing and review-code skills; next: try them with real agents, add evals): skills (e.g. a Claude Code skill / plugin) that tell agents when and how to use the Octave MCP tools: prefer `octave_run` in the live session over spawning `octave-cli`, check `octave_status` first, inspect with `octave_workspace` / `octave_get_value`, use breakpoints and `octave_debug` to investigate, and interrupt long runs.
 - Plots (figures in VS Code).
+- **Skills served by the MCP server** (decided 2026-12-01: future work). Two routes: the agent-toolkit skills as MCP
+  prompts (core MCP, works in most clients today), and the Skills over MCP extension (SEP-2640,
+  `io.modelcontextprotocol/skills`: needs base protocol 2026-07-28 with `server/discover`, the resources capability,
+  `skills/list` / `skills/get` with sha256 manifests). Client support was still thin (Claude Code only prototyped).
