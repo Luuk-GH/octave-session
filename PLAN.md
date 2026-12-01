@@ -39,6 +39,14 @@ The gap: every existing tool starts its own process. None of them offers a share
 4. Package as .vsix
 5. MCP server
 6. Workspace view (variables of the live session, like MATLAB's Workspace browser)
+7. Command Window webview (0.2.0): HTML output with links, CodeMirror input, completion, help tooltips, queue, Stop
+8. MATLAB parity (0.3.0): editor hover and Documentation links, Run and Advance, section navigation, Run to Cursor,
+   Explorer folder menu, Workspace rename/edit/sort, variable viewer, Command History pop-up, path completion,
+   signature box, output-flood handling
+
+## Not yet done (compared with MathWorks' MATLAB extension)
+- Code analysis / linting with quick fixes, document formatting, Go to Definition / Find References, Rename symbol.
+- Snippets; Test Explorer for `%!test` blocks.
 
 ## To do later
 - **Agent skills for the MCP server** (first version: `agent-toolkit/`, plugin `octave-core` with run-code, debugging, testing and review-code skills; next: try them with real agents, add evals): skills (e.g. a Claude Code skill / plugin) that tell agents when and how to use the Octave MCP tools: prefer `octave_run` in the live session over spawning `octave-cli`, check `octave_status` first, inspect with `octave_workspace` / `octave_get_value`, use breakpoints and `octave_debug` to investigate, and interrupt long runs.

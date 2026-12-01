@@ -5,8 +5,10 @@ Run, the Command Window, the debugger and the Workspace view, so your workspace 
 
 ![VS Code with the Octave extension: (1) the Workspace view, (2) the editor where F5, Ctrl+Enter and F9 run code, (3) the Command Window, the same live Octave session, and (4) the session status in the status bar](media/overview.png)
 
-**Highlights:** [Run code](#run-code) · [Command Window](#command-window) · [input() and Stop](#input-pause-and-stop) ·
-[Debugging](#debugging) · [Workspace view](#workspace-view) · [AI agents](#mcp-server-for-ai-agents)
+**Highlights:** [Run code](#run-code) · [Command Window](#command-window) · [Command History](#command-history) ·
+[Path completion](#file-and-folder-names) · [input() and Stop](#input-pause-and-stop) · [Debugging](#debugging) ·
+[Workspace view](#workspace-view) · [Variable viewer](#variable-viewer) · [Hover help](#hover-help) ·
+[AI agents](#mcp-server-for-ai-agents)
 
 ## Features
 
@@ -16,14 +18,14 @@ Run the current file (**F5** or ▶), the current `%%` section (**Ctrl+Enter**),
 (**F9**). Everything runs in the same session, in the base workspace, and shows up in the Command Window.
 **Ctrl+Shift+Enter** runs the section and moves to the next one; **Ctrl+Down/Up** go to the next/previous section.
 
-![Run File with F5, then the Grades section with Ctrl+Enter, then a selected expression with F9; each run appears in the Octave Command Window](media/gifs/run.gif)
+![Run File with F5, the Grades section with Ctrl+Enter and a selected expression with F9, each shown in the Octave Command Window; then Ctrl+Shift+Enter runs the first section and moves the cursor to the next one, twice](media/gifs/run.gif)
 
 ### Command Window
 
 The *Octave* tab in the bottom panel, next to Terminal, works like MATLAB's Command Window. It is a view of the
 same session that Run, the debugger and the MCP server use: one Octave process, one workspace.
 
-![Typing linspace shows its usage under the input line; s. opens a completion pop-up with the struct's fields; an error is shown in red and its "called from" link opens standardize.m at the failing line](media/gifs/commandwindow.gif)
+![Typing a linspace call opens the signature box: "1 of 2" with the current argument in bold, which moves to the next argument after a comma; Alt+Down switches to the second form. Then s. with Ctrl+Space lists the struct's fields, and an error is shown in red with a "called from" link that opens standardize.m at the failing line](media/gifs/commandwindow.gif)
 
 - **Output:** select and copy with the mouse, errors in red, warnings in yellow. File paths and the "called from"
   lines of an error are links that open the file at that line. Long outputs collapse once the command finishes
@@ -51,13 +53,21 @@ same session that Run, the debugger and the MCP server use: one Octave process, 
   Command Window's title bar), with history (↑/↓ with prefix search), Ctrl+C and Tab completion. Both views show
   the same session; `octave.commandWindow.view` chooses which one opens by default.
 
+#### Command History
+
+![Up arrow opens the Command History pop-up above the input line with earlier commands, a repeated command shown once as 2x; typing p narrows it to the commands starting with p; then Shift+Up selects the last three commands and Enter runs them in order](media/gifs/history.gif)
+
+#### File and folder names
+
+![Typing S = load(' lists the folders and files in Octave's current folder; typing d and Enter accepts the data folder and lists its contents; experiment_02.mat is picked and loaded. Then cd lists folders, data and raw are accepted one after the other, and dir shows the two CSV files there](media/gifs/pathcompletion.gif)
+
 ### input(), pause and Stop
 
 When running code calls `input`, `yes_or_no` or `pause`, the input line switches to answering it, so the window
 never looks stuck. While a command runs, **Stop** (or Ctrl+C, or the title-bar button) interrupts it, and Enter
 queues the next command.
 
-![input asks "How many samples?" and the answer 25 is typed in the input line; then a long loop prints steps until Stop interrupts it](media/gifs/input.gif)
+![input asks "How many samples?" and the answer 25 is typed in the input line; then a loop floods the window with lines until Stop ends it at once, with a note saying how many lines of output were skipped](media/gifs/input.gif)
 
 ### Debugging
 
@@ -66,7 +76,7 @@ Command Window, and the debug view opens with the call stack, variables, watch a
 continue with F5, or run to the cursor with Ctrl+F10; at the `K>>` prompt the Command Window runs commands in the paused function's workspace.
 *Errors* in the Breakpoints view works like `dbstop if error`.
 
-![F5 stops at a breakpoint in score_summary; stepping over two lines updates the variables; x(1:3) is evaluated at the K>> prompt; continue finishes the run](media/gifs/debug.gif)
+![F5 stops at a breakpoint in score_summary; stepping over a line updates the variables; x(1:3) is evaluated at the K>> prompt; Ctrl+F10 runs to the line with the cursor; continue finishes the run](media/gifs/debug.gif)
 
 ### Workspace view
 
@@ -76,19 +86,29 @@ the Command Window, copy its value, **Rename** it (F2), **Edit Value…** (type 
 `[1 2 3]*2`) or delete it. The title bar sorts (name, class, size or Octave's order), refreshes or clears the
 workspace. It updates after every command, and works on the paused function's workspace while debugging.
 
-**Open Variable** (right-click, Ctrl+D or Enter in the Workspace view, or `openvar A` in the Command Window) opens a
-variable in an editor tab, like MATLAB's Variables editor. Matrices show in a scrollable grid that only fetches the
-visible part, so large matrices open instantly; N-D arrays get a page selector, struct fields and cell elements open
-in their own tab, and Ctrl+C copies a selection as tab-separated values. It refreshes after each command.
+![The Workspace view lists the session's variables sorted by name; the struct s is expanded; F2 renames grades to letters; the context menu's Edit Value… replaces data with min(data + 5, 100); the Sort menu sorts by size](media/gifs/workspace.gif)
 
-![The Workspace view lists the session's variables; the struct s is expanded; a new field added in the Command Window appears in the view](media/gifs/workspace.gif)
+#### Variable viewer
+
+**Open Variable** (right-click, Ctrl+D or Enter in the Workspace view, or `openvar A` / `open A` in the Command
+Window) opens a variable in an editor tab, like MATLAB's Variables editor. Matrices show in a scrollable grid that
+only fetches the visible part, so large matrices open instantly; N-D arrays get a page selector, struct fields and
+cell elements open in their own tab, and Ctrl+C copies a selection as tab-separated values. It refreshes after each
+command.
+
+![Ctrl+D in the Workspace view opens the 2000×500 matrix A in an editor tab; scrolling to the far corner loads those cells as they come into view; the struct cfg opens as a field table and its window field opens in its own tab; typing open scores in the Command Window opens that matrix too](media/gifs/viewer.gif)
+
+### Hover help
+
+Hover a function in a `.m` editor for its usage forms and description, with links to its manual page and its
+file; hover a variable for its size and class (`octave.editorHover`). Octave is only asked while it is idle.
+
+![Hovering linspace in the editor shows its usage forms, description and a Documentation link; interp1 shows its forms and, at the bottom, the Documentation and interp1.m links; hovering the variables tq and yq shows "1x400 double variable"](media/gifs/hover.gif)
 
 ### Also included
 
 - **Completion and signature help in the editor** from the live session: functions on the path, workspace
   variables, struct fields, and argument hints from Octave's help text and your own function declarations.
-- **Hover help in the editor:** hover a function for its usage and description, with links to its file and its
-  manual page; hover a variable for its size and class (`octave.editorHover`).
 - **Explorer folder menu:** right-click a folder → *Octave* to add it (with or without subfolders) to the Octave
   path or make it the current folder.
 - **Language support:** syntax highlighting, outline and breadcrumbs (functions, `%%` sections, classdef members),
@@ -110,8 +130,9 @@ in their own tab, and Ctrl+C copies a selection as tab-separated values. It refr
 
 ## Install
 
-In VS Code, open the Extensions view, choose **⋯ → Install from VSIX…** and pick `octave-session-<version>.vsix`,
-or run `code --install-extension octave-session-<version>.vsix`. Then open a `.m` file.
+Install **GNU Octave Session** (`LuukP.octave-session`) from the Extensions view, or run
+`code --install-extension LuukP.octave-session`. From a .vsix: Extensions view → **⋯ → Install from VSIX…** →
+`octave-session-<version>.vsix`. Then open a `.m` file.
 
 ## Settings
 
@@ -175,24 +196,32 @@ code review), as a Claude Code plugin or plain `SKILL.md` folders for other agen
   use *Restart Session* instead.
 - **Pause** in the debugger isn't possible on Windows. Use breakpoints, or Stop.
 - **`input`, `yes_or_no`, `pause` and `clc`** are wrapped by small helper functions while the extension's session
-  runs (like `edit` and `open`), so the Command Window knows when Octave waits for an answer. `pause` with no
+  runs (like `edit`, `open` and `openvar`), so the Command Window knows when Octave waits for an answer. `pause` with no
   argument waits for Enter in the Command Window (Octave's own `pause` waits for a key in a hidden console window).
   `which input` shows the wrapper; it calls Octave's built-in function.
 - Scripts are run by name from their own folder, like MATLAB. A file name that isn't a valid Octave name
   (spaces, dashes) still runs, but without breakpoints.
+- **Ctrl+Up/Down** move between `%%` sections in Octave editors instead of scrolling the editor by a line. Your own
+  `keybindings.json` entries for these keys (or for F5, Ctrl+Enter, Ctrl+Shift+Enter, F9, Ctrl+F10) win over the
+  extension's.
 
 ## Development
 
 ```
 npm install
-npm run compile          # type-check and bundle (dist/extension.js, dist/commandWindow.js)
+npm run compile          # type-check and bundle (dist/extension.js, commandWindow.js, variableViewer.js)
 npm run package          # build octave-session-<version>.vsix
-npm run test:unit        # parser, grammar, completion helpers, command queue, control records
+npm run test:unit        # parser, grammar, completion helpers, sections, command queue, control records,
+                         # workspace edits, Command Window input and output logic, variable viewer
 npm run smoke            # session core against a real Octave
 npm run smoke:debug      # debugger core against a real Octave
 npm run test:prompts     # prompt detection (input, pause, keyboard, debugger) and the queue against Octave
-npm run test:integration # end-to-end in a separate VS Code instance
+npm run test:integration # end-to-end in a separate VS Code instance (OCTAVE_IT_BASE: its own folder)
+npm run bench:flood      # Command Window output-flood benchmark
 ```
+
+The README GIFs are recorded by `scripts/demo/run-demo.mjs` with the `highlights.js` driver and built with
+`scripts/demo/make-gifs.py` (see the comments in those files).
 
 ## Credits
 

@@ -9,7 +9,10 @@ import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.resolve(process.argv[2]);
 const vsix = path.resolve(process.argv[3]);
-const ws = path.join(out, 'octave-demo');
+// DEMO_WS: where the demo workspace goes (default <out>/octave-demo). Use a neutral path such as C:\demo\octave-demo
+// when paths show in the recording (hover file links, error messages).
+const ws = process.env.DEMO_WS ? path.resolve(process.env.DEMO_WS) : path.join(out, 'octave-demo');
+fs.rmSync(ws, { recursive: true, force: true });
 const ud = path.join(out, 'user-data');
 const exts = path.join(out, 'extensions');
 fs.rmSync(out, { recursive: true, force: true });

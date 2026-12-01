@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- README: new highlight GIFs for every feature (history pop-up, path completion, signature box, hover help,
+  variable viewer, Workspace edits, Run and Advance, Run to Cursor, Stop during a flood).
 - Run File (F5) adds the script's name to the command history, as in MATLAB.
 - `open name` of a variable opens it in the variable viewer (it said "unable to find file").
 - The Command Window's cursor is visible (2 px, in the theme's cursor colour) and blinks as soon as the Command
