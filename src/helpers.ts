@@ -265,6 +265,12 @@ end
   if (! ischar (file))
     error ("open: FILE must be a string");
   end
+  % A variable of the caller opens in the variable viewer, as MATLAB's open does (variables come before files).
+  if (isvarname (file) && evalin ("caller", sprintf ("exist ('%s', 'var')", file)))
+    printf ("%sOPENVAR%s%s%s", char (29), char (31), file, char (30));
+    fflush (stdout);
+    return;
+  end
   [d, n, e] = fileparts (file);
   if (strcmpi (e, ".m") || (isempty (e) && (exist ([file ".m"], "file") || (isempty (d) && exist (file) == 2))))
     edit (file);

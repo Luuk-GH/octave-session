@@ -93,6 +93,11 @@ outputEl.addEventListener('mouseup', e => {
   if ((e.target as HTMLElement).closest('a, button')) { return; }
   if (!window.getSelection()?.toString()) { editor.focus(); }
 });
+// The webview gets the focus (its tab clicked, the view shown, Alt+Tab back) without the input line having it,
+// so CodeMirror draws no cursor: put the cursor in the input line, unless text is selected (to copy it).
+window.addEventListener('focus', () => {
+  if (!editor.hasFocus && !window.getSelection()?.toString()) { editor.focus(); }
+});
 
 // ---------------------------------------------------------------------------------------------------------
 // Requests to the extension (completion, help)
@@ -306,7 +311,8 @@ const theme = EditorView.theme({
   '.cm-scroller': { fontFamily: 'inherit', lineHeight: 'var(--cw-line-height)' },
   '.cm-content': { padding: '0', caretColor: 'var(--vscode-editorCursor-foreground)' },
   '.cm-line': { padding: '0' },
-  '.cm-cursor': { borderLeftColor: 'var(--vscode-editorCursor-foreground)' },
+  // CodeMirror's 1.2 px cursor can vanish when scaled, and the theme variable may be missing: 2 px, with a fallback.
+  '.cm-cursor, .cm-dropCursor': { borderLeft: '2px solid var(--vscode-editorCursor-foreground, var(--vscode-foreground))', marginLeft: '-1px' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--vscode-editor-selectionBackground) !important' },
   '.cm-placeholder': { color: 'var(--vscode-input-placeholderForeground)' },
   '.cm-matchingBracket': { backgroundColor: 'var(--vscode-editorBracketMatch-background)', outline: '1px solid var(--vscode-editorBracketMatch-border)' },

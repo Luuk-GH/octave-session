@@ -214,6 +214,11 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
     this.typeahead = '';
   }
 
+  addHistory(line: string): void {
+    if (line.trim() && this.history[this.history.length - 1] !== line) { this.history.push(line); }
+    if (this.history.length > 1000) { this.history.shift(); }
+  }
+
   dispose(): void {
     if (this.batchTimer) { clearTimeout(this.batchTimer); }
     this.closeEmitter.fire();
@@ -388,8 +393,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
       this.host.onInputLine(line);
       return;
     }
-    if (line.trim() && this.history[this.history.length - 1] !== line) { this.history.push(line); }
-    if (this.history.length > 1000) { this.history.shift(); }
+    this.addHistory(line);
     this.line = ''; this.cursor = 0; this.historyIndex = -1; this.savedLine = '';
     this.inputEnabled = false;
     this.host.onUserLine(line);

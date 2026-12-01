@@ -2,6 +2,10 @@
 
 ## 0.3.0
 
+- Run File (F5) adds the script's name to the command history, as in MATLAB.
+- `open name` of a variable opens it in the variable viewer (it said "unable to find file").
+- The Command Window's cursor is visible (2 px, in the theme's cursor colour) and blinks as soon as the Command
+  Window gets the focus, also when you click its tab or switch back to VS Code.
 - **Command History pop-up** on ↑ in the Command Window, like MATLAB's: earlier commands that start with what you
   typed (a direct repeat shows once as `2x`). ↑/↓ move, Shift+↑/↓ select several, Enter runs them in order, → or
   Tab puts them on the line, Esc closes, double-click runs. Setting `octave.commandWindow.historyPopup` (off: ↑/↓

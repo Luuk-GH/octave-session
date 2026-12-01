@@ -44,7 +44,9 @@ same session that Run, the debugger and the MCP server use: one Octave process, 
   **Tab**) and a **help tooltip** when you hover a name (usage, description, the defining file and, for Octave's own
   functions, a **Documentation** link to the online manual for your version). These only ask Octave when it is idle.
 - `edit name` and `open name` open scripts and functions (also Octave's own) in the VS Code editor; `edit newname`
-  creates `newname.m` in the current folder, and `edit` alone opens a new untitled file.
+  creates `newname.m` in the current folder, and `edit` alone opens a new untitled file. `open name` of a variable
+  opens it in the variable viewer, as in MATLAB.
+- Run File (F5) adds the script's name to the command history, so ↑ runs it again.
 - The classic terminal view is still there: *Octave: Show Command Window as Terminal* (or the terminal icon in the
   Command Window's title bar), with history (↑/↓ with prefix search), Ctrl+C and Tab completion. Both views show
   the same session; `octave.commandWindow.view` chooses which one opens by default.

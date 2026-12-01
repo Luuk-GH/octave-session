@@ -149,7 +149,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
     if (this.view && this.ready) { void this.view.webview.postMessage(msg); }
   }
 
-  private addHistory(line: string): void {
+  addHistory(line: string): void {
     // Repeats are kept: the history pop-up shows a command repeated right after itself once, as "2x".
     if (!line.trim()) { return; }
     this.history.push(line);

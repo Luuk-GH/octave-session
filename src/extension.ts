@@ -105,6 +105,10 @@ async function runFile(s: SessionManager, uri?: vscode.Uri): Promise<void> {
     return;
   }
   if (doc.isDirty && !(await doc.save())) { return; }
+  // The script's name joins the command history, as in MATLAB (↑ runs it again from its folder or the path).
+  // A file name Octave cannot call goes in as run('<path>').
+  const file = doc.uri.fsPath, name = path.basename(file, path.extname(file));
+  s.addHistory(/^[A-Za-z][A-Za-z0-9_]*$/.test(name) && /\.m$/i.test(file) ? name : `run('${file.replace(/'/g, "''")}')`);
   // Called by name from the script's folder, so breakpoints apply (a stop opens the debugger).
   await s.runScript(doc.uri.fsPath);
 }

@@ -24,4 +24,6 @@ export interface ConsoleView {
   info(text: string): void;
   /** The Octave process has gone away: forget the prompt and input state. */
   resetInput(): void;
+  /** Add a line to the view's command history (Run File adds the script's name, as MATLAB does). */
+  addHistory(line: string): void;
 }

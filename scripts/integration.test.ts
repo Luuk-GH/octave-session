@@ -118,6 +118,8 @@ export async function run(): Promise<void> {
     await vscode.window.showTextDocument(vscode.Uri.file(path.join(testDir, 'error_demo.m')));
     await vscode.commands.executeCommand('octave.runFile');
     check('session survives a script error', (await probe('1+1')) === '2');
+    const hist = ((api.commandWindow as any).history as string[] | undefined) ?? [];
+    check('Run File adds the script name to the command history', hist[hist.length - 1] === 'error_demo', JSON.stringify(hist.slice(-3)));
 
     // Interrupt inside a real extension host
     await vscode.window.showTextDocument(vscode.Uri.file(path.join(testDir, 'long_loop.m')));
@@ -1411,6 +1413,9 @@ async function variableViewerTests(api: OctaveExtensionApi, testDir: string): Pr
   await submit('openvar vv_i');
   const pv = await waitFor(() => V.get('vv_i')?.isReady && V.get('vv_i'));
   check('viewer: openvar NAME in the Command Window opens it', (await cellIs(pv, 2, 1, '5')) === '5', await cell(pv, 2, 1));
+  await submit('vv_o = [4 5 6]; open vv_o');
+  const po = await waitFor(() => V.get('vv_o')?.isReady && V.get('vv_o'));
+  check('viewer: open NAME of a variable opens it (as in MATLAB)', (await cellIs(po, 1, 2, '5')) === '5', await cell(po, 1, 2));
   await submit('openvar no_such_var_vv');
   const cwText = (await waitFor(async () => {
     const t = (await cw.test({ kind: 'snapshot' }))?.errorText as string | undefined;

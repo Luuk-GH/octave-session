@@ -133,6 +133,9 @@ export class SessionManager implements vscode.Disposable {
     else { this.terminal?.show(preserveFocus); }
   }
 
+  /** Add a line to the command history of every view (the history ↑ recalls). */
+  addHistory(line: string): void { this.forViews(v => v.addHistory(line)); }
+
   private forViews(fn: (v: ConsoleView) => void, except?: ConsoleView): void {
     for (const v of this.views) {
       if (v === except) { continue; }
