@@ -87,7 +87,8 @@ function onMeta(m: Extract<ToViewer, { type: 'meta' }>): void {
 }
 
 function onBlocks(m: Extract<ToViewer, { type: 'blocks' }>): void {
-  if (m.gen !== gen) { return; }
+  fetchSentAt = 0;   // the fetch slot is free again: rendering below asks for what is in view now
+  if (m.gen !== gen) { queueRender(); return; }
   for (const f of m.failed ?? []) { pending.delete(blockKey(m.page, f.r0, f.c0, bsize)); }
   const before = colW, first = isGrid() ? viewport().firstCol : 0;
   for (const b of m.blocks) { insert(b); }
@@ -245,18 +246,31 @@ function render(): void {
   layer.innerHTML = html.join('');
   // Fetch what is visible plus a margin, so short scrolls find their data already there.
   if (state === 'ok' && !busy) {
-    const want = blocksCovering(r0 + 1 - 20, r1 + 40, c0 + 1 - 5, c1 + 10, shape.rows, shape.cols, bsize);
-    requestBlocks(want);
+    // Visible blocks first, so they are not cut off by MAX_FETCH behind the margin.
+    const visible = blocksCovering(r0 + 1, r1, c0 + 1, c1, shape.rows, shape.cols, bsize);
+    const margin = blocksCovering(r0 + 1 - 20, r1 + 40, c0 + 1 - 5, c1 + 10, shape.rows, shape.cols, bsize);
+    requestBlocks([...visible, ...margin]);
   }
 }
 
+// One fetch at a time: during a fast scroll, every position used to send its own fetch, and Octave answered them
+// in order, so the blocks finally in view waited behind all those scrolled past. Now the next fetch is sent when
+// the previous one is answered, for whatever is in view then. (A lost answer frees the slot after FETCH_STUCK_MS.)
+let fetchSentAt = 0;
+const FETCH_STUCK_MS = 5000;
+
 function requestBlocks(want: BlockRequest[]): void {
+  if (fetchSentAt && Date.now() - fetchSentAt < FETCH_STUCK_MS) { return; }   // onBlocks renders, which asks again
+  const seen = new Set<string>();
   const missing = want.filter(b => {
     const k = blockKey(page, b.r0, b.c0, bsize);
+    if (seen.has(k)) { return false; }
+    seen.add(k);
     return !cache.has(k) && !pending.has(k);
   }).slice(0, MAX_FETCH);
   if (!missing.length) { return; }
   missing.forEach(b => pending.add(blockKey(page, b.r0, b.c0, bsize)));
+  fetchSentAt = Date.now();
   post({ type: 'fetch', gen, page, blocks: missing });
 }
 

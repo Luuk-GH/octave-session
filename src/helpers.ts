@@ -105,6 +105,16 @@ end
 
   // Completion candidates (what Octave's own command line would offer), with a kind per name:
   // v = variable, f = struct field, k = keyword, F = function/script/other.
+  // Figure callbacks (the close button, uicontrols, mouse callbacks) only run when something processes Octave's
+  // event queue. At a terminal prompt the line editor does that; with stdin on a pipe nothing does while Octave
+  // waits for a command, so the extension calls this while figures are open. Prints the number of figures.
+  '__vsc_events__.m': String.raw`function __vsc_events__()
+  % VS Code: process pending figure events; print how many figures are open.
+  drawnow();
+  printf("%d", numel(allchild(0)));
+end
+`,
+
   '__vsc_complete__.m': String.raw`function __vsc_complete__(prefix)
   % VS Code: completion candidates for PREFIX as records (kind, name).
   % Evaluated in the caller so variables and fields of the user's workspace (or debug frame) are seen.

@@ -2,6 +2,11 @@
 
 ## 0.3.0
 
+- **Figure windows close with their close button** (and other figure callbacks, such as uicontrols, run) while
+  Octave waits for a command. With stdin on a pipe, Octave never processed figure events by itself, so the button
+  did nothing until you typed `close`. The extension now processes them a few times a second while figures are open.
+- Variable viewer: after a fast scroll across a large matrix, the cells in view load at once (0.6 s, was 1–3 s):
+  one fetch at a time, for what is in view, instead of queuing one per scroll position.
 - README: new highlight GIFs for every feature (history pop-up, path completion, signature box, hover help,
   variable viewer, Workspace edits, Run and Advance, Run to Cursor, Stop during a flood).
 - Run File (F5) adds the script's name to the command history, as in MATLAB.

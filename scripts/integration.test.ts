@@ -121,6 +121,16 @@ export async function run(): Promise<void> {
     const hist = ((api.commandWindow as any).history as string[] | undefined) ?? [];
     check('Run File adds the script name to the command history', hist[hist.length - 1] === 'error_demo', JSON.stringify(hist.slice(-3)));
 
+    // A figure's close button (WM_CLOSE to its window) closes it while Octave waits for a command.
+    await api.session.execute('figure(1); plot(1:10); drawnow;');
+    await sleep(1500);
+    const pid = (api.session as any).proc?.pid as number | undefined;
+    const ps = `Add-Type 'using System; using System.Runtime.InteropServices; public class W { [DllImport("user32.dll")] public static extern IntPtr PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }';`
+      + ` $h = (Get-Process -Id ${pid}).MainWindowHandle; if ($h -ne 0) { [W]::PostMessage($h, 0x10, 0, 0) | Out-Null; 'sent' }`;
+    const sent = pid ? require('child_process').execFileSync('powershell', ['-NoProfile', '-Command', ps]).toString().trim() : '';
+    await sleep(1500);   // no command in between: the extension must process the figure's events by itself
+    check('figure close button closes the figure', (await probe('numel(allchild(0))')) === '0', `${sent} pid=${pid}`);
+
     // Interrupt inside a real extension host
     await vscode.window.showTextDocument(vscode.Uri.file(path.join(testDir, 'long_loop.m')));
     const running = Promise.resolve(vscode.commands.executeCommand('octave.runFile'));
@@ -1317,6 +1327,16 @@ async function variableViewerTests(api: OctaveExtensionApi, testDir: string): Pr
   const sf = await snap(p);
   check('viewer: scrolling fetches the right far block', far === '3999999' && !!farPi,
     `${JSON.stringify(pos)} ${far} ${farPi} ${scrollMs} ms; columns ${sf?.headerCols?.[0]}..${sf?.headerCols?.slice(-1)[0]}, ${sf?.pending} pending`);
+  // A fast scroll across many positions: the block finally in view must not wait behind those scrolled past.
+  for (let i = 1; i <= 60; i++) {
+    void p?.test({ kind: 'scrollTo', row: 1 + i * 30, col: 1 + i * 25 });
+    await sleep(15);
+  }
+  t0 = Date.now();
+  await p?.test({ kind: 'scrollTo', row: 1500, col: 1200 });
+  const fast = await cellIs(p, 1500, 1200, '2399500', 5000);
+  const fastMs = Date.now() - t0;
+  check('viewer: after a fast scroll the cells in view load quickly', fast === '2399500' && fastMs < 1500, `${fast} after ${fastMs} ms`);
   s = await snap(p);
   check('viewer: only visible cells are rendered', s?.rendered > 0 && s.rendered < 5000, `${s?.rendered} cells`);
   const copied = await p?.test({ kind: 'copy', r0: 1998, c0: 1998, r1: 1999, c1: 1999 });

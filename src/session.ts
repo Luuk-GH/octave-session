@@ -40,6 +40,7 @@ export class SessionManager implements vscode.Disposable {
   private webview: CommandWindowReveal | undefined;
   private uiRevealed = false;
   private helpCache = new Map<string, Promise<HelpInfo | undefined>>();
+  private figureTimer?: NodeJS.Timeout;
   /** Octave's current folder as last asked (see currentFolder); stale once anything ran since. */
   private cwd: string | undefined;
   private cwdStale = true;
@@ -210,6 +211,22 @@ export class SessionManager implements vscode.Disposable {
     const r = await withTimeout(proc.query(`__vsc_complete__(${octaveLiteral(prefix)});`, { background: true }), timeoutMs);
     if (!r || r.kind === 'cancelled') { return undefined; }
     return parseRecords(r.out).filter(f => f.length === 2).map(([k, n]) => [n, k as CompletionKind]);
+  }
+
+  /**
+   * While figures are open and Octave waits for a command, let their callbacks run a few times a second: with stdin
+   * on a pipe Octave never processes its event queue by itself, so a figure's close button did nothing until the
+   * next command. Stops when no figure is left; the next command checks again.
+   */
+  private scheduleFigureEvents(proc: OctaveProcess, delayMs: number): void {
+    clearTimeout(this.figureTimer);
+    this.figureTimer = setTimeout(async () => {
+      if (this.proc !== proc) { return; }
+      const r = await this.backgroundQuery('__vsc_events__();', 2000);
+      if (this.proc !== proc) { return; }
+      // Busy (a command or query is running): its prompt reschedules. Figures open: keep going.
+      if (r && Number(r.out.trim()) > 0) { this.scheduleFigureEvents(proc, FIGURE_EVENT_MS); }
+    }, delayMs);
   }
 
   /**
@@ -506,6 +523,7 @@ export class SessionManager implements vscode.Disposable {
       // Only show a prompt once nothing else is queued, so queued runs don't leave stray prompts behind.
       if (proc.queuedCount === 0) { this.forViews(v => v.showPrompt(kind)); }
       this.promptEmitter.fire({ kind, hidden });
+      if (!hidden && kind !== 'more') { this.scheduleFigureEvents(proc, 300); }
     });
     proc.on('exit', code => {
       if (this.proc !== proc) { return; }  // replaced: stopProcess already told listeners
@@ -680,6 +698,8 @@ function processAlive(pid: number): boolean {
 }
 
 const START_TIMEOUT_MS = 120000;
+/** How often figure events are processed while figures are open and Octave is idle. */
+const FIGURE_EVENT_MS = 200;
 
 /** Outcome of a captured run: how it ended, the visible output (raw, may contain ANSI), and whether Octave printed an error. */
 export interface CapturedRun {
