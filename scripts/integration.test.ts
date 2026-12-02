@@ -42,6 +42,11 @@ export async function run(): Promise<void> {
       return fs.existsSync(probeFile) ? fs.readFileSync(probeFile, 'utf8') : '<no probe file>';
     };
 
+    if (process.env.OCTAVE_IT_ONLY === 'format') {  // quick runs: formatting and syntax diagnostics only
+      await api.session.start();
+      await formatAndDiagnosticsTests(api, probe);
+      return;
+    }
     if (process.env.OCTAVE_IT_ONLY === 'viewer') {  // quick runs while working on the variable viewer
       await api.session.start();
       await variableViewerTests(api, testDir);
@@ -1237,6 +1242,7 @@ export async function run(): Promise<void> {
     }
 
     await variableViewerTests(api, testDir);
+    await formatAndDiagnosticsTests(api, probe);
 
     // Restart gives a fresh workspace
     await vscode.commands.executeCommand('octave.restart');
@@ -1248,6 +1254,114 @@ export async function run(): Promise<void> {
     fs.writeFileSync(resultFile, results.join('\n') + '\n', 'utf8');
   }
   if (failures) { throw new Error(`${failures} integration checks failed`); }
+}
+
+/** Format Document on a badly indented file; syntax-error diagnostics after open/save, without running the file. */
+async function formatAndDiagnosticsTests(api: OctaveExtensionApi, probe: (expr: string) => Promise<string>): Promise<void> {
+  const dir = path.join(fs.realpathSync.native(os.tmpdir()), `octave-it-fmt-${process.pid}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const poll = async <T>(fn: () => T | undefined | false, ms = 15000): Promise<T | undefined> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { const v = fn(); if (v) { return v; } await sleep(100); }
+    return undefined;
+  };
+
+  // ---- formatting ----
+  const fmtFile = path.join(dir, 'zz_fmt_fixture.m');
+  fs.writeFileSync(fmtFile, [
+    'function r=zz_fmt_fixture(x)',
+    'r=0;',
+    '        for k=1:numel(x)',
+    'if x(k)>0 % positive',
+    '     r=r+x(end);',
+    '  else',
+    'switch k',
+    'case 1',
+    "s='if end';",
+    '   otherwise',
+    'A=[1 -2',
+    '3 4];',
+    'end',
+    'end',
+    '    end',
+    'end',
+  ].join(EOL) + EOL);
+  const fmtDoc = await vscode.workspace.openTextDocument(fmtFile);
+  await vscode.window.showTextDocument(fmtDoc);
+  const edits = await vscode.commands.executeCommand<vscode.TextEdit[]>('vscode.executeFormatDocumentProvider', fmtDoc.uri,
+    { tabSize: 2, insertSpaces: true });
+  const we = new vscode.WorkspaceEdit();
+  we.set(fmtDoc.uri, edits ?? []);
+  await vscode.workspace.applyEdit(we);
+  const expected = [
+    'function r = zz_fmt_fixture(x)',
+    '  r = 0;',
+    '  for k = 1:numel(x)',
+    '    if x(k)>0 % positive',
+    '      r = r+x(end);',
+    '    else',
+    '      switch k',
+    '        case 1',
+    "          s = 'if end';",
+    '        otherwise',
+    '          A = [1 -2',
+    '            3 4];',
+    '      end',
+    '    end',
+    '  end',
+    'end',
+    '',
+  ].join(EOL);
+  const got = fmtDoc.getText().replace(/\r\n/g, '\n');
+  check('format: Format Document re-indents and spaces assignments', got === expected, JSON.stringify(got));
+  const sel = await vscode.commands.executeCommand<vscode.TextEdit[]>('vscode.executeFormatRangeProvider', fmtDoc.uri,
+    new vscode.Range(0, 0, 3, 0), { tabSize: 2, insertSpaces: true });
+  check('format: formatted text is stable (no range edits left)', !sel || sel.length === 0, JSON.stringify(sel));
+  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+
+  // ---- syntax diagnostics ----
+  await api.session.execute('clear zz_syntax_ran');
+  const badFile = path.join(dir, 'zz_syntax_bad.m');
+  const badText = ['zz_syntax_ran = 1;', "disp('ZZ_SYNTAX_RAN')", 'if true', '  y = 1 +* 2;', 'end', ''].join(EOL);
+  fs.writeFileSync(badFile, badText);
+  const uri = vscode.Uri.file(badFile);
+  const editor = await vscode.window.showTextDocument(uri);
+  const diags = () => vscode.languages.getDiagnostics(uri).filter(d => d.source === 'octave');
+  let d = await poll(() => diags().length ? diags() : undefined);
+  check('diagnostics: syntax error shown after open', !!d && d[0].range.start.line === 3 && d[0].severity === vscode.DiagnosticSeverity.Error,
+    JSON.stringify(d?.map(x => [x.range.start.line, x.range.start.character, x.range.end.character, x.message])));
+  check('diagnostics: the column points at the offending token', !!d && d[0].range.start.character === 9, JSON.stringify(d?.[0].range));
+  check('diagnostics: the checked script was not run', (await probe('exist("zz_syntax_ran")')) === '0', await probe('exist("zz_syntax_ran")'));
+  check('diagnostics: nothing printed in the Command Window', !/ZZ_SYNTAX_RAN/.test(api.session.terminalText()));
+
+  // Fix and save: the error goes away.
+  await editor.edit(e => e.replace(new vscode.Range(3, 0, 3, editor.document.lineAt(3).text.length), '  y = 1 * 2;'));
+  await editor.document.save();
+  const cleared = await poll(() => diags().length === 0);
+  check('diagnostics: cleared after fixing and saving', !!cleared, JSON.stringify(diags().map(x => x.message)));
+
+  // Break it again while Octave is busy: checked once Octave is idle again.
+  const busy = api.session.execute('zz_t0 = tic; while toc(zz_t0) < 3, end; clear zz_t0');
+  await sleep(500);
+  await editor.edit(e => e.insert(new vscode.Position(4, 0), 'x = [1 2;\n'));
+  await editor.document.save();
+  await sleep(1000);
+  const whileBusy = diags().length;
+  await busy;
+  d = await poll(() => diags().length ? diags() : undefined);
+  check('diagnostics: a save while Octave is busy is checked when it is idle again', whileBusy === 0 && !!d,
+    `while busy: ${whileBusy}, after: ${JSON.stringify(d?.map(x => [x.range.start.line, x.message]))}`);
+  check('diagnostics: still not run', (await probe('exist("zz_syntax_ran")')) === '0');
+
+  // Closing the file clears its diagnostics.
+  await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  await poll(() => diags().length === 0, 5000);
+  check('diagnostics: cleared when the file is closed', diags().length === 0);
+  await vscode.window.showTextDocument(uri);
+  d = await poll(() => diags().length ? diags() : undefined);
+  check('diagnostics: checked again when the file is reopened', !!d);
+  await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 /** Variable viewer (Open Variable): grids, pages, structs, cells, refresh, cleared variables and debug frames. */

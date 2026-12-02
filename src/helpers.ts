@@ -115,6 +115,22 @@ end
 end
 `,
 
+  // Syntax check for editor diagnostics: parse a file without running it (no variables, nothing defined or cached).
+  '__vsc_parse__.m': String.raw`function __vsc_parse__(file)
+  % VS Code: parse FILE without running it; print an OK record, or ERR with the parse error message.
+  if (! exist("__parse_file__"))
+    return;
+  end
+  try
+    __parse_file__(file);
+    printf("%sOK%s", char(29), char(30));
+  catch err
+    % Caught here so "dbstop if error" doesn't stop inside this helper.
+    printf("%sERR%s%s%s", char(29), char(31), err.message, char(30));
+  end
+end
+`,
+
   '__vsc_complete__.m': String.raw`function __vsc_complete__(prefix)
   % VS Code: completion candidates for PREFIX as records (kind, name).
   % Evaluated in the caller so variables and fields of the user's workspace (or debug frame) are seen.

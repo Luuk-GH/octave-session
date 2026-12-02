@@ -3,7 +3,9 @@ import * as vscode from 'vscode';
 import { CommandWindowProvider, registerCommandWindow } from './commandWindow/provider';
 import { registerDebugger } from './debug';
 import { registerCompletion } from './language/completion';
+import { registerDiagnostics } from './language/diagnostics';
 import { registerEditorHover } from './language/editorHover';
+import { registerFormatting } from './language/formatProvider';
 import { registerLanguageFeatures } from './language/providers';
 import { McpHandle, registerMcp } from './mcp';
 import { nextSectionLine, previousSectionLine, sectionAt } from './sections';
@@ -51,6 +53,8 @@ export function activate(context: vscode.ExtensionContext): OctaveExtensionApi {
   registerLanguageFeatures(context);
   registerCompletion(context, s);
   registerEditorHover(context, s);
+  registerDiagnostics(context, s);
+  registerFormatting(context);
   const workspace = registerWorkspaceView(context, s);
   const viewers = registerVariableViewer(context, s, log, workspace);
   checkMatlabAssociation(context);

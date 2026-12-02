@@ -572,6 +572,31 @@
           "default": true,
           "markdownDescription": "Hovering a name in an Octave editor shows its usage and description from the session's help, links to its file and (for Octave's own functions) its page in the online manual. For workspace variables it shows their size and class. Octave is only asked while it is idle; a hover never starts it."
         },
+        "octave.diagnostics.syntaxCheck": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "When an Octave file is opened or saved, let the running session parse it (without running it) and show a syntax error in the editor and the Problems panel. Octave is only asked while it is idle; this never starts it."
+        },
+        "octave.format.functionIndent": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "always",
+            "never"
+          ],
+          "enumDescriptions": [
+            "Indent function bodies when the file's functions end with `end`/`endfunction`; nested functions always.",
+            "Always indent function bodies.",
+            "Never indent function bodies (MATLAB's classic style)."
+          ],
+          "default": "auto",
+          "description": "Format Document: how function bodies are indented."
+        },
+        "octave.format.spaceAroundAssignment": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Format Document: put a space on both sides of `=` in assignments (`x=1` becomes `x = 1`). Never inside brackets, strings or comments, and never on command-syntax lines."
+        },
         "octave.sectionSeparators": {
           "type": "boolean",
           "default": true,
@@ -747,7 +772,7 @@
     "package": "node scripts/vsix-readme.mjs && vsce package --no-rewrite-relative-links --readme-path dist/README.vsix.md",
     "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production",
     "smoke": "esbuild scripts/smoke.ts --bundle --platform=node --target=node20 --outfile=dist/smoke.js --log-level=warning && node scripts/run-detached.mjs dist/smoke.js",
-    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js && esbuild scripts/workspaceEdit.test.ts --bundle --platform=node --outfile=dist/workspaceEdit.test.js --log-level=warning && node dist/workspaceEdit.test.js && esbuild scripts/commandWindowInput.test.ts --bundle --platform=node --outfile=dist/commandWindowInput.test.js --log-level=warning && node dist/commandWindowInput.test.js && esbuild scripts/variableViewer.test.ts --bundle --platform=node --outfile=dist/variableViewer.test.js --log-level=warning && node dist/variableViewer.test.js && esbuild scripts/outputFlood.test.ts --bundle --platform=node --outfile=dist/outputFlood.test.js --log-level=warning && node dist/outputFlood.test.js",
+    "test:unit": "esbuild scripts/sections.test.ts --bundle --platform=node --outfile=dist/sections.test.js --log-level=warning && node dist/sections.test.js && esbuild scripts/language.test.ts --bundle --platform=node --outfile=dist/language.test.js --log-level=warning && node dist/language.test.js && esbuild scripts/mcp.test.ts --bundle --platform=node --outfile=dist/mcp.test.js --log-level=warning && node dist/mcp.test.js && esbuild scripts/controlRecords.test.ts --bundle --platform=node --outfile=dist/controlRecords.test.js --log-level=warning && node dist/controlRecords.test.js && esbuild scripts/commandQueue.test.ts --bundle --platform=node --outfile=dist/commandQueue.test.js --log-level=warning && node dist/commandQueue.test.js && esbuild scripts/workspaceEdit.test.ts --bundle --platform=node --outfile=dist/workspaceEdit.test.js --log-level=warning && node dist/workspaceEdit.test.js && esbuild scripts/commandWindowInput.test.ts --bundle --platform=node --outfile=dist/commandWindowInput.test.js --log-level=warning && node dist/commandWindowInput.test.js && esbuild scripts/variableViewer.test.ts --bundle --platform=node --outfile=dist/variableViewer.test.js --log-level=warning && node dist/variableViewer.test.js && esbuild scripts/outputFlood.test.ts --bundle --platform=node --outfile=dist/outputFlood.test.js --log-level=warning && node dist/outputFlood.test.js && esbuild scripts/format.test.ts --bundle --platform=node --outfile=dist/format.test.js --log-level=warning && node dist/format.test.js && esbuild scripts/diagnostics.test.ts --bundle --platform=node --outfile=dist/diagnostics.test.js --log-level=warning && node dist/diagnostics.test.js",
     "test:integration": "node esbuild.mjs && esbuild scripts/integration.test.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/integration.test.js --log-level=warning && node scripts/run-integration.mjs",
     "bench:flood": "node esbuild.mjs && esbuild scripts/flood.test.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/flood.test.js --log-level=warning && node scripts/run-integration.mjs --tests=dist/flood.test.js",
     "test:prompts": "esbuild scripts/prompts.test.ts --bundle --platform=node --target=node20 --outfile=dist/prompts.test.js --log-level=warning && node scripts/run-detached.mjs dist/prompts.test.js",
