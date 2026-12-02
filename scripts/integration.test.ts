@@ -785,6 +785,8 @@ export async function run(): Promise<void> {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     }
 
+    await navigationTests(api, testDir);
+
     // ---------------- HTML Command Window (webview) ----------------
     {
       const cw = api.commandWindow;
@@ -1248,6 +1250,82 @@ export async function run(): Promise<void> {
     fs.writeFileSync(resultFile, results.join('\n') + '\n', 'utf8');
   }
   if (failures) { throw new Error(`${failures} integration checks failed`); }
+}
+
+/** Go to Definition, Find References and Rename Symbol (test/nav_demo.m, debug_helper.m and the files calling it). */
+async function navigationTests(api: OctaveExtensionApi, testDir: string): Promise<void> {
+  const uri = vscode.Uri.file(path.join(testDir, 'nav_demo.m'));
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc);
+  const at = (line: number, word: string, nth = 0) => {
+    let col = -1;
+    for (let k = 0; k <= nth; k++) { col = doc.lineAt(line).text.indexOf(word, col + 1); }
+    return new vscode.Position(line, col + 1);
+  };
+  const fmt = (l: vscode.Location | vscode.LocationLink) => {
+    const u = 'targetUri' in l ? l.targetUri : l.uri, r = 'targetUri' in l ? (l.targetSelectionRange ?? l.targetRange) : l.range;
+    return `${path.basename(u.fsPath)}:${r.start.line}:${r.start.character}`;
+  };
+  const def = async (p: vscode.Position) =>
+    ((await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>('vscode.executeDefinitionProvider', uri, p)) ?? []).map(fmt);
+  const refs = async (p: vscode.Position) =>
+    ((await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeReferenceProvider', uri, p)) ?? []).map(fmt).sort();
+  const err = async (p: Promise<unknown>) => { try { await p; return ''; } catch (e) { return String((e as Error).message ?? e); } };
+  const rename = (p: vscode.Position, name: string) =>
+    Promise.resolve(vscode.commands.executeCommand<vscode.WorkspaceEdit>('vscode.executeDocumentRenameProvider', uri, p, name));
+  const edits = (e: vscode.WorkspaceEdit | undefined) =>
+    (e?.entries() ?? []).flatMap(([u, es]) => es.map(x => `${path.basename(u.fsPath)}:${x.range.start.line}:${x.range.start.character}=${x.newText}`)).sort();
+  const fileOps = (e: vscode.WorkspaceEdit | undefined) =>
+    (((e as any)?._edits ?? []) as any[]).filter(x => x.from && x.to).map(x => `${path.basename(x.from.fsPath)}->${path.basename(x.to.fsPath)}`);
+
+  check('definition: variable goes to its first assignment', JSON.stringify(await def(at(4, 'total', 1))) === '["nav_demo.m:2:2"]', JSON.stringify(await def(at(4, 'total', 1))));
+  check('definition: local function', JSON.stringify(await def(at(4, 'nav_twice'))) === '["nav_demo.m:13:13"]', JSON.stringify(await def(at(4, 'nav_twice'))));
+  check('definition: parameter', JSON.stringify(await def(at(14, 'x'))) === '["nav_demo.m:13:23"]', JSON.stringify(await def(at(14, 'x'))));
+  check('definition: function file via Octave which', JSON.stringify(await def(at(8, 'debug_helper'))) === '["debug_helper.m:0:15"]', JSON.stringify(await def(at(8, 'debug_helper'))));
+  check('definition: nothing for a built-in', (await def(at(10, 'numel'))).length === 0, JSON.stringify(await def(at(10, 'numel'))));
+
+  const totalRefs = await refs(at(2, 'total'));
+  check('references: variable in its own scope only (no field, string or other function)',
+    JSON.stringify(totalRefs) === JSON.stringify(['nav_demo.m:2:2', 'nav_demo.m:4:12', 'nav_demo.m:4:4', 'nav_demo.m:6:12', 'nav_demo.m:8:19']), JSON.stringify(totalRefs));
+  const twiceRefs = await refs(at(4, 'nav_twice'));
+  check('references: local function with @handle and feval string',
+    JSON.stringify(twiceRefs) === JSON.stringify(['nav_demo.m:10:14', 'nav_demo.m:13:13', 'nav_demo.m:4:20', 'nav_demo.m:9:7']), JSON.stringify(twiceRefs));
+  const helperRefs = await refs(at(8, 'debug_helper'));
+  check('references: function across workspace files',
+    ['debug_helper.m:0:15', 'debug_demo.m:6:8', 'hover_demo.m:9:4', 'nav_demo.m:8:6'].every(x => helperRefs.includes(x)), JSON.stringify(helperRefs));
+
+  const prep = (p: vscode.Position) => Promise.resolve(vscode.commands.executeCommand('vscode.prepareRename', uri, p));
+  check('prepareRename: refuses struct fields', /field/i.test(await err(prep(at(6, 'total')))), await err(prep(at(6, 'total'))));
+  check('prepareRename: refuses built-in functions', /not defined in this workspace/.test(await err(prep(at(10, 'numel')))), await err(prep(at(10, 'numel'))));
+  check('prepareRename: refuses keywords', /keyword/.test(await err(prep(at(3, 'for')))), await err(prep(at(3, 'for'))));
+  check('prepareRename: refuses strings', (await err(prep(at(7, 'total')))) !== '', await err(prep(at(7, 'total'))));
+  const p0 = await prep(at(2, 'total')) as { range: vscode.Range; placeholder: string } | undefined;
+  check('prepareRename: variable', p0?.placeholder === 'total' && p0.range.start.character === 2, JSON.stringify(p0));
+
+  let e = await rename(at(2, 'total'), 'grand_total');
+  check('rename: variable in its scope', JSON.stringify(edits(e)) === JSON.stringify(
+    ['nav_demo.m:2:2', 'nav_demo.m:4:12', 'nav_demo.m:4:4', 'nav_demo.m:6:12', 'nav_demo.m:8:19'].map(x => x + '=grand_total')), JSON.stringify(edits(e)));
+  check('rename: invalid new name is refused', /not a valid Octave name/.test(await err(rename(at(2, 'total'), 'end'))), await err(rename(at(2, 'total'), 'end')));
+  e = await rename(at(13, 'nav_twice'), 'nav_double');
+  check('rename: local function in this file only, no file rename',
+    edits(e).length === 4 && edits(e).every(x => x.startsWith('nav_demo.m:') && x.endsWith('=nav_double')) && fileOps(e).length === 0, JSON.stringify([edits(e), fileOps(e)]));
+  e = await rename(at(8, 'debug_helper'), 'dbg_helper2');
+  const files = new Set(edits(e).map(x => x.split(':')[0]));
+  check('rename: workspace function edits every caller and its function line',
+    ['debug_helper.m', 'debug_demo.m', 'hover_demo.m', 'nav_demo.m'].every(f => files.has(f)) && edits(e).includes('debug_helper.m:0:15=dbg_helper2'), JSON.stringify(edits(e)));
+  check('rename: workspace function renames its file', JSON.stringify(fileOps(e)) === '["debug_helper.m->dbg_helper2.m"]', JSON.stringify(fileOps(e)));
+
+  // While Octave is busy, a function file is found in the workspace instead.
+  await vscode.window.showTextDocument(vscode.Uri.file(path.join(testDir, 'long_loop.m')));
+  const busyRun = Promise.resolve(vscode.commands.executeCommand('octave.runFile'));
+  for (const end = Date.now() + 5000; api.session.state !== 'busy' && Date.now() < end;) { await sleep(50); }
+  const t0 = Date.now();
+  const busyDef = await def(at(8, 'debug_helper'));
+  check('definition while Octave is busy: workspace file, no wait', JSON.stringify(busyDef) === '["debug_helper.m:0:15"]' && Date.now() - t0 < 3000,
+    `${JSON.stringify(busyDef)} ${Date.now() - t0} ms, state ${api.session.state}`);
+  await vscode.commands.executeCommand('octave.interrupt');
+  await timeout(busyRun, 10000);
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 }
 
 /** Variable viewer (Open Variable): grids, pages, structs, cells, refresh, cleared variables and debug frames. */
