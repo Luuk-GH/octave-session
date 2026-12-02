@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+- **Go to Definition** (F12) for variables (first assignment or parameter), local functions and function files
+  (through Octave's `which` while it is idle, otherwise a search of the workspace; Octave is never started for it).
+- **Find All References** and **Rename Symbol** (F2): variables within their function, local functions within
+  their file, and workspace functions across all `.m` files, including `@name` handles and names passed as strings
+  to `feval`, `str2func`, `cellfun` and `arrayfun`. Renaming a file's main function renames the file too. Comments,
+  strings, struct fields and command-syntax words are left alone; built-in functions and keywords are refused.
+- **Format Document / Format Selection**: block re-indentation (MATLAB style, `case` inside `switch`), spaces
+  around `=` in assignments, trailing whitespace removed. Continuation lines and multi-line matrices keep their
+  alignment; strings, comments and bracket contents are never changed; files with unbalanced blocks are left as
+  they are. Settings `octave.format.functionIndent` and `octave.format.spaceAroundAssignment`.
+- **Syntax errors in the editor and the Problems panel** when an Octave file is opened or saved: the running
+  session parses the file without running it (setting `octave.diagnostics.syntaxCheck`). A save while Octave is busy
+  is checked once it is idle again.
+- **File icon** for `.m` files on editor tabs, in the breadcrumbs and in the Explorer (used when the file icon
+  theme has none for Octave).
+- Fix: file name completion in the Command Window (`load('`) could stay empty for a few seconds after a command,
+  while the editor's function list was being refreshed in the background. It now waits for the current folder.
+
 ## 0.3.0
 
 - **Figure windows close with their close button** (and other figure callbacks, such as uicontrols, run) while

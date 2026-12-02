@@ -105,6 +105,25 @@ file; hover a variable for its size and class (`octave.editorHover`). Octave is 
 
 ![Hovering linspace in the editor shows its usage forms, description and a Documentation link; interp1 shows its forms and, at the bottom, the Documentation and interp1.m links; hovering the variables tq and yq shows "1x400 double variable"](media/gifs/hover.gif)
 
+### Code navigation, formatting and syntax checks
+
+- **Go to Definition** (F12, Ctrl+click): a variable jumps to its first assignment or parameter in the function,
+  a local function to its `function` line, and other functions to their `.m` file (found through Octave's `which`
+  while it is idle, otherwise in your workspace).
+- **Find All References** (Shift+F12) and **Rename Symbol** (F2): variables within their function, local functions
+  within the file, and your own functions across all `.m` files in the workspace. Renaming a file's main function
+  also renames the file. Calls by name in strings (`feval('name')`, `str2func`, `cellfun`) and `@name` handles are
+  included. Octave can call functions in ways no editor can see (`eval`, names built at run time), so check the
+  result before saving.
+- **Format Document / Format Selection** (Shift+Alt+F): re-indents blocks (`if`, `for`, `switch`/`case`, `try`,
+  functions, classdef) and puts spaces around `=` in assignments. It never changes text inside strings, comments
+  or brackets, and leaves a file with unbalanced blocks alone. Settings `octave.format.functionIndent` and
+  `octave.format.spaceAroundAssignment`.
+- **Syntax errors** are underlined when you open or save a file: the running session parses it without running it
+  (`octave.diagnostics.syntaxCheck`). Octave is only asked while it is idle; this never starts Octave.
+- **File icon:** `.m` files get a small Octave icon on editor tabs and in the Explorer (when your file icon theme
+  has none of its own).
+
 ### Also included
 
 - **Completion and signature help in the editor** from the live session: functions on the path, workspace
@@ -144,6 +163,9 @@ Install **GNU Octave Session** (`LuukP.octave-session`) from the Extensions view
 | `octave.commandWindow.collapseLongOutput` | `true` | Collapse long output once its command finishes. |
 | `octave.commandWindow.historyPopup` | `true` | ↑ opens the Command History pop-up; off: ↑/↓ recall on the line. |
 | `octave.editorHover` | `true` | Hover help for functions and variables in `.m` files. |
+| `octave.diagnostics.syntaxCheck` | `true` | Underline syntax errors when an Octave file is opened or saved (parsed by the running session, not run). |
+| `octave.format.functionIndent` | `auto` | Format Document: indent function bodies `always`, `never`, or `auto` (only when the file's functions end with `end`; nested functions always). |
+| `octave.format.spaceAroundAssignment` | `true` | Format Document: `x=1` becomes `x = 1` (not inside brackets, strings or comments). |
 | `octave.workspace.sort` | `name` | Workspace view order: `name`, `class`, `size` or `none` (Octave's order). |
 | `octave.workspace.sortDescending` | `false` | Reverse the Workspace view order. |
 | `octave.sectionSeparators` | `true` | Lines above `%%` sections. |

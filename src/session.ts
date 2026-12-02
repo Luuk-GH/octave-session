@@ -247,7 +247,13 @@ export class SessionManager implements vscode.Disposable {
   async currentFolder(): Promise<string | undefined> {
     const proc = this.proc;
     if (!proc || (proc.state !== 'idle' && proc.state !== 'debug') || (this.cwd && !this.cwdStale)) { return this.cwd; }
-    const r = await withTimeout(proc.query('printf("%s", pwd());', { background: true }), 1500);
+    const line = 'printf("%s", pwd());';
+    let r = await withTimeout(proc.query(line, { background: true }), 1500);
+    if (r?.kind === 'cancelled' && r.skipped && (proc.state === 'idle' || proc.state === 'debug')) {
+      // Refused only because another hidden query (such as the editor's function-list refresh, which takes a few
+      // seconds) or a just-sent command is still in the queue: wait behind it, as the folder may have changed.
+      r = await withTimeout(proc.query(line), 4000);
+    }
     const dir = r && r.kind !== 'cancelled' ? r.out.trim() : '';
     if (dir && this.proc === proc) { this.cwd = dir; this.cwdStale = false; }
     return dir || this.cwd;
