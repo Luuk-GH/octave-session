@@ -43,9 +43,10 @@ The gap: every existing tool starts its own process. None of them offers a share
 8. MATLAB parity (0.3.0): editor hover and Documentation links, Run and Advance, section navigation, Run to Cursor,
    Explorer folder menu, Workspace rename/edit/sort, variable viewer, Command History pop-up, path completion,
    signature box, output-flood handling
+9. Editor tooling (0.4.0): Octave file icon, Go to Definition, Find References, Rename, formatting, syntax-error diagnostics
 
 ## Not yet done (compared with MathWorks' MATLAB extension)
-- Code analysis / linting with quick fixes, document formatting, Go to Definition / Find References, Rename symbol.
+- Code analysis / linting with quick fixes (warnings such as unused variables; MISS_HIT is an option).
 - Snippets; Test Explorer for `%!test` blocks.
 
 ## To do later
