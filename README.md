@@ -5,10 +5,9 @@ Run, the Command Window, the debugger and the Workspace view, so your workspace 
 
 ![VS Code with the Octave extension: (1) the Workspace view, (2) the editor where F5, Ctrl+Enter and F9 run code, (3) the Command Window, the same live Octave session, and (4) the session status in the status bar](media/overview.png)
 
-**Highlights:** [Run code](#run-code) · [Command Window](#command-window) · [Command History](#command-history) ·
-[Path completion](#file-and-folder-names) · [input() and Stop](#input-pause-and-stop) · [Debugging](#debugging) ·
+**Highlights:** [Run code](#run-code) · [Command Window](#command-window) · [Debugging](#debugging) ·
 [Workspace view](#workspace-view) · [Variable viewer](#variable-viewer) · [Hover help](#hover-help) ·
-[AI agents](#mcp-server-for-ai-agents)
+[Code navigation and formatting](#code-navigation-formatting-and-syntax-checks) · [AI agents](#mcp-server-for-ai-agents)
 
 ## Features
 
@@ -18,14 +17,14 @@ Run the current file (**F5** or ▶), the current `%%` section (**Ctrl+Enter**),
 (**F9**). Everything runs in the same session, in the base workspace, and shows up in the Command Window.
 **Ctrl+Shift+Enter** runs the section and moves to the next one; **Ctrl+Down/Up** go to the next/previous section.
 
-![Run File with F5, the Grades section with Ctrl+Enter and a selected expression with F9, each shown in the Octave Command Window; then Ctrl+Shift+Enter runs the first section and moves the cursor to the next one, twice](media/gifs/run.gif)
+![Run File with F5 fills the Workspace view on the left with data, names, s and grades while the output appears in the Octave Command Window; Ctrl+Enter runs the Grades section and F9 a selected expression; then Ctrl+Shift+Enter runs the first section and moves the cursor to the next one, twice](media/gifs/run.gif)
 
 ### Command Window
 
 The *Octave* tab in the bottom panel, next to Terminal, works like MATLAB's Command Window. It is a view of the
 same session that Run, the debugger and the MCP server use: one Octave process, one workspace.
 
-![Typing a linspace call opens the signature box: "1 of 2" with the current argument in bold, which moves to the next argument after a comma; Alt+Down switches to the second form. Then s. with Ctrl+Space lists the struct's fields, and an error is shown in red with a "called from" link that opens standardize.m at the failing line](media/gifs/commandwindow.gif)
+![Typing a linspace call opens the signature box with the current argument in bold; Alt+Down switches to the second form. s. with Ctrl+Space lists the struct's fields. S = load(' lists the folders and files in the current folder, data is accepted and experiment_02.mat picked. Typing p and Up opens the Command History pop-up with the commands starting with p; Shift+Up selects two and Enter runs them in order. Finally an error is shown in red and its "called from" link opens standardize.m at the failing line](media/gifs/commandwindow.gif)
 
 - **Output:** select and copy with the mouse, errors in red, warnings in yellow. File paths and the "called from"
   lines of an error are links that open the file at that line. Long outputs collapse once the command finishes
@@ -53,21 +52,11 @@ same session that Run, the debugger and the MCP server use: one Octave process, 
   Command Window's title bar), with history (↑/↓ with prefix search), Ctrl+C and Tab completion. Both views show
   the same session; `octave.commandWindow.view` chooses which one opens by default.
 
-#### Command History
-
-![Up arrow opens the Command History pop-up above the input line with earlier commands, a repeated command shown once as 2x; typing p narrows it to the commands starting with p; then Shift+Up selects the last three commands and Enter runs them in order](media/gifs/history.gif)
-
-#### File and folder names
-
-![Typing S = load(' lists the folders and files in Octave's current folder; typing d and Enter accepts the data folder and lists its contents; experiment_02.mat is picked and loaded. Then cd lists folders, data and raw are accepted one after the other, and dir shows the two CSV files there](media/gifs/pathcompletion.gif)
-
 ### input(), pause and Stop
 
 When running code calls `input`, `yes_or_no` or `pause`, the input line switches to answering it, so the window
 never looks stuck. While a command runs, **Stop** (or Ctrl+C, or the title-bar button) interrupts it, and Enter
 queues the next command.
-
-![input asks "How many samples?" and the answer 25 is typed in the input line; then a loop floods the window with lines until Stop ends it at once, with a note saying how many lines of output were skipped](media/gifs/input.gif)
 
 ### Debugging
 
@@ -86,8 +75,6 @@ the Command Window, copy its value, **Rename** it (F2), **Edit Value…** (type 
 `[1 2 3]*2`) or delete it. The title bar sorts (name, class, size or Octave's order), refreshes or clears the
 workspace. It updates after every command, and works on the paused function's workspace while debugging.
 
-![The Workspace view lists the session's variables sorted by name; the struct s is expanded; F2 renames grades to letters; the context menu's Edit Value… replaces data with min(data + 5, 100); the Sort menu sorts by size](media/gifs/workspace.gif)
-
 #### Variable viewer
 
 **Open Variable** (right-click, Ctrl+D or Enter in the Workspace view, or `openvar A` / `open A` in the Command
@@ -95,8 +82,6 @@ Window) opens a variable in an editor tab, like MATLAB's Variables editor. Matri
 only fetches the visible part, so large matrices open instantly; N-D arrays get a page selector, struct fields and
 cell elements open in their own tab, and Ctrl+C copies a selection as tab-separated values. It refreshes after each
 command.
-
-![Ctrl+D in the Workspace view opens the 2000×500 matrix A in an editor tab; scrolling to the far corner loads those cells as they come into view; the struct cfg opens as a field table and its window field opens in its own tab; typing open scores in the Command Window opens that matrix too](media/gifs/viewer.gif)
 
 ### Hover help
 
@@ -109,7 +94,10 @@ file; hover a variable for its size and class (`octave.editorHover`). Octave is 
 
 - **Go to Definition** (F12, Ctrl+click): a variable jumps to its first assignment or parameter in the function,
   a local function to its `function` line, and other functions to their `.m` file (found through Octave's `which`
-  while it is idle, otherwise in your workspace).
+  while it is idle, otherwise in your workspace). Octave's own `.m` functions (`linspace`, `interp1`) open too.
+  Built-in functions compiled into Octave (`disp`, `zeros`, `size`: `which disp` says *built-in function from the
+  file libinterp/corefcn/pr-output.cc*) have no `.m` file, so F12 finds nothing for them; hover them for their help
+  and a Documentation link instead.
 - **Find All References** (Shift+F12) and **Rename Symbol** (F2): variables within their function, local functions
   within the file, and your own functions across all `.m` files in the workspace. Renaming a file's main function
   also renames the file. Calls by name in strings (`feval('name')`, `str2func`, `cellfun`) and `@name` handles are

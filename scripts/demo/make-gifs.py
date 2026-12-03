@@ -31,13 +31,8 @@ f_txt = ImageFont.truetype(F + 'segoeui.ttf', 18)
 # scene: (crop box x0, y0, x1, y1 in the 1440x900 window frame, output width); y 843 cuts off the status bar
 SCENES = {
     'run':            ((8, 44, 1428, 892), 1000),
-    'commandwindow':  ((538, 44, 1428, 843), 800),
-    'history':        ((538, 448, 1428, 843), 800),
-    'pathcompletion': ((538, 448, 1428, 843), 800),
-    'input':          ((538, 448, 1428, 843), 800),
+    'commandwindow':  ((430, 44, 1428, 843), 860),
     'debug':          ((8, 44, 1428, 892), 1000),
-    'workspace':      ((8, 44, 1428, 892), 1000),
-    'viewer':         ((8, 44, 1428, 892), 1000),
     'hover':          ((90, 44, 1420, 640), 1000),
 }
 

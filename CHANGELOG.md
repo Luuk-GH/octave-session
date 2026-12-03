@@ -4,6 +4,7 @@
 
 - **Go to Definition** (F12) for variables (first assignment or parameter), local functions and function files
   (through Octave's `which` while it is idle, otherwise a search of the workspace; Octave is never started for it).
+  Built-in functions compiled into Octave (`disp`, `zeros`) have no `.m` file, so F12 finds nothing for them.
 - **Find All References** and **Rename Symbol** (F2): variables within their function, local functions within
   their file, and workspace functions across all `.m` files, including `@name` handles and names passed as strings
   to `feval`, `str2func`, `cellfun` and `arrayfun`. Renaming a file's main function renames the file too. Comments,
@@ -19,6 +20,8 @@
   theme has none for Octave).
 - Fix: file name completion in the Command Window (`load('`) could stay empty for a few seconds after a command,
   while the editor's function list was being refreshed in the background. It now waits for the current folder.
+- README: the GIFs were re-recorded and cut down to four (Run with the Workspace view, Command Window with history
+  and path completion, Debugging, Hover help); the other features are described in text.
 
 ## 0.3.0
 
