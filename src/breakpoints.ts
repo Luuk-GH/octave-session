@@ -38,6 +38,9 @@ export class BreakpointSync {
     this.files.set(k, { file, lines: sorted, result: st?.result, lineMap: st?.lineMap });
   }
 
+  /** Stop keeping track of a file (a temporary script that has finished); nothing is sent to Octave. */
+  forget(file: string): void { this.files.delete(key(file)); }
+
   /** The file was saved: drop Octave's cached parse before the next run and re-apply its breakpoints. */
   markStale(file: string): void {
     if (!/\.m$/i.test(file)) { return; }

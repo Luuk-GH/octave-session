@@ -180,7 +180,7 @@ async function scenes() {
     await sleep(1200);
     await typeSlow('d', 250);
     await sleep(700);
-    await key('Enter');                                    // data/ : lists its contents
+    await key('Tab');                                      // data/ : lists its contents
     await until(x => x.completions.some(c => /experiment/.test(c)), 5000);
     await sleep(1300);
     const items = (await snap()).completions;

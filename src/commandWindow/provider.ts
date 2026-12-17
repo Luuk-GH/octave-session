@@ -1,6 +1,8 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
+import { shortFolder } from '../changeFolder';
 import { ConsoleView } from '../consoleView';
+import { findDroppedFile, loadMatBytes, loadMatFiles } from '../loadMat';
 import { CommandWindowReveal, SessionManager } from '../session';
 import { openDocumentation } from '../language/editorHover';
 import { listPathChoices } from './pathCompletion';
@@ -28,8 +30,10 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
   private readonly batcher = new OutputBatcher(p => this.record({ type: 'output', text: p.text, stream: p.stream }), OUTPUT_BATCH_MS);
   private mode: InputMode = 'exited';
   private source: string | undefined;
+  private folder: string | undefined;   // Octave's current folder, beside the view's title
   private basePrompt = '>>';   // 'K>>' while stopped in the debugger
   private history: string[];
+  private readonly queued = new Map<number, string>();   // commands waiting behind the running one
   private testId = 0;
   private readonly testWaiters = new Map<number, (r: unknown) => void>();
   private readonly disposables: vscode.Disposable[] = [];
@@ -38,6 +42,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
               private readonly log: vscode.LogOutputChannel) {
     this.history = context.globalState.get<string[]>(HISTORY_KEY, []);
     this.disposables.push(session.addView(this));
+    this.disposables.push(session.onDidChangeFolder(f => { this.folder = f; if (this.view) { this.view.description = shortFolder(f); } }));
     this.disposables.push(session.onDidSubmit.event(line => this.addHistory(line)));
     this.disposables.push(vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('octave.commandWindow')) { this.post({ type: 'config', settings: webviewSettings() }); }
@@ -52,6 +57,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     this.ready = false;
+    view.description = shortFolder(this.folder);
     const root = this.context.extensionUri;
     view.webview.options = {
       enableScripts: true,
@@ -84,6 +90,10 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
     const prompt = this.mode === 'more' ? '' : this.basePrompt;
     this.record({ type: 'echo', text: display, prompt });
   }
+
+  queueCommand(id: number, display: string): void { this.queued.set(id, display); this.post({ type: 'queued', id, text: display }); }
+
+  unqueueCommand(id: number): void { this.queued.delete(id); this.post({ type: 'unqueued', id }); }
 
   writeOutput(text: string, stream: 'out' | 'err'): void { this.batcher.push(text, stream); }
 
@@ -167,6 +177,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
           this.post({ type: 'history', entries: this.history });
           this.batcher.flush();   // into the replay first; posting below must not add to the list it walks
           for (const r of [...this.replay.messages]) { this.post(r); }
+          for (const [id, text] of this.queued) { this.post({ type: 'queued', id, text }); }
           this.post({ type: 'mode', mode: this.mode, source: this.source });
           break;
         case 'submit':
@@ -177,6 +188,18 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
           // A flood ends on screen at once: drop what was not sent yet, and what still arrives until the prompt.
           if (this.mode === 'busy') { this.batcher.skipUntilPrompt(); }
           await this.session.interrupt();
+          break;
+        case 'cancelQueued':
+          this.session.cancelQueued(m.id);
+          break;
+        case 'dropFiles':
+          this.loadDropped(m.uris);
+          break;
+        case 'dropFileInfo':
+          await this.loadDroppedFromOutside(m.id, m.name, m.size, m.lastModified);
+          break;
+        case 'dropFileData':
+          if (!(await loadMatBytes(this.session, m.name, bytesOf(m.data)))) { dropHint(); }
           break;
         case 'completePaths': {
           // Listed here in Node, so it also works while Octave is busy (with the folder it was last in).
@@ -197,8 +220,10 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
           await this.open(vscode.Uri.file(m.file), m.line);
           break;
         case 'openFunction': {
-          const file = await this.session.whichFile(m.name.split('>')[0]);
-          if (file) { await this.open(vscode.Uri.file(file), m.line); }
+          const section = this.session.sections.original(m.name);   // code run with Run Section
+          const file = section ? undefined : await this.session.whichFile(m.name.split('>')[0]);
+          if (section) { await this.open(section, m.line); }
+          else if (file) { await this.open(vscode.Uri.file(file), m.line); }
           else { void vscode.window.setStatusBarMessage(`Octave: no file found for ${m.name} (Octave must be idle to look it up)`, 4000); }
           break;
         }
@@ -217,6 +242,22 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
       this.log.error(`Command Window: ${(err as Error).stack ?? err}`);
       if (m.type === 'submit') { void vscode.window.showErrorMessage(`Octave: ${(err as Error).message}`); }
     }
+  }
+
+  /** .mat files dropped on the Command Window: load each one, as typed (other files are ignored). */
+  private loadDropped(uris: string[]): void {
+    // URIs (uri-list, resourceurls) or plain paths (VS Code's codefiles).
+    const files = uris.map(u => { try { return /^[a-z][\w+.-]+:\/\//i.test(u) ? vscode.Uri.parse(u, true) : vscode.Uri.file(u); } catch { return undefined; } })
+      .filter((u): u is vscode.Uri => !!u);
+    if (!loadMatFiles(this.session, files)) { dropHint(); }
+  }
+
+  /** A .mat file dragged from outside VS Code (no path): load the file itself when it can be found, else offer a copy. */
+  private async loadDroppedFromOutside(id: number, name: string, size: number, lastModified: number): Promise<void> {
+    const found = await findDroppedFile(this.session, name, size, lastModified);
+    if (found) { this.post({ type: 'forgetDrop', id }); loadMatFiles(this.session, [vscode.Uri.file(found)]); return; }
+    const choice = await vscode.window.showInformationMessage(`${name} was not found in the workspace or Octave's current folder.`, 'Load a Copy');
+    this.post(choice ? { type: 'sendDropBytes', id } : { type: 'forgetDrop', id });
   }
 
   private async help(name: string): Promise<HelpResult | null> {
@@ -250,6 +291,7 @@ export class CommandWindowProvider implements vscode.WebviewViewProvider, Consol
 </head>
 <body data-test-hooks="${testHooks}" data-nonce="${nonce}">
 <div id="output" role="log" aria-live="polite" tabindex="-1"></div>
+<div id="queue" hidden></div>
 <div id="sigbox" role="tooltip" hidden></div>
 <div id="inputRow">
   <span id="prompt">&gt;&gt;</span>
@@ -275,6 +317,22 @@ export function registerCommandWindow(context: vscode.ExtensionContext, session:
     provider,
     vscode.window.registerWebviewViewProvider(CommandWindowProvider.viewId, provider, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.commands.registerCommand('octave.commandWindow.clear', () => provider.clear()),
+    // Explorer: right-click .mat files (several when selected together) -> load them.
+    vscode.commands.registerCommand('octave.loadMatFile', (uri?: vscode.Uri, uris?: vscode.Uri[]) => {
+      if (!loadMatFiles(session, uris?.length ? uris : uri ? [uri] : [])) { dropHint(); }
+    }),
   );
   return provider;
+}
+
+function dropHint(): void {
+  void vscode.window.setStatusBarMessage('Octave: only .mat files can be loaded this way', 4000);
+}
+
+/** The bytes of a dropped file as posted by the webview (a Uint8Array, or its ArrayBuffer). */
+function bytesOf(data: unknown): Uint8Array {
+  if (data instanceof Uint8Array) { return data; }
+  if (data instanceof ArrayBuffer) { return new Uint8Array(data); }
+  if (ArrayBuffer.isView(data)) { return new Uint8Array(data.buffer, data.byteOffset, data.byteLength); }
+  return new Uint8Array(0);
 }

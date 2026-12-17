@@ -31,6 +31,7 @@ export interface QueryResult { kind: PromptKind; out: string; err: string; skipp
 
 interface Pending extends Job {
   resolve: (kind: PromptKind) => void;
+  id?: number;                 // for cancelLine
   onSend?: () => void;
   capture?: { out: string; err: string };  // hidden query: output is collected instead of emitted
 }
@@ -119,11 +120,11 @@ export class OctaveProcess extends EventEmitter {
    * ('ready' = command finished, 'more' = Octave wants continuation lines, 'debug' = stopped in the debugger,
    * 'cancelled' = dropped by interrupt/exit).
    */
-  sendLine(line: string, onSend?: () => void): Promise<PromptKind> {
+  sendLine(line: string, onSend?: () => void, id?: number): Promise<PromptKind> {
     if (this._state === 'exited') { return Promise.resolve('cancelled'); }
     const single = line.replace(/\r?\n/g, ' ');
     return new Promise(resolve => {
-      this.queue.push({ kind: 'command', line: single, resolve, onSend });
+      this.queue.push({ kind: 'command', line: single, resolve, onSend, id });
     });
   }
 
@@ -170,6 +171,12 @@ export class OctaveProcess extends EventEmitter {
 
   get queuedCount(): number { return this.queue.size; }
 
+  /** Whether the line sent last with `id` waits behind another command (not just behind a hidden query). */
+  waitsForCommand(id: number): boolean { return this.queue.behindCommand(j => j.id === id); }
+
+  /** Drop a line that has not been sent yet; its promise resolves 'cancelled'. */
+  cancelLine(id: number): void { this.queue.cancel(j => j.id === id)?.resolve('cancelled'); }
+
   dispose(): void {
     if (!this.proc || this._state === 'exited') { return; }
     const proc = this.proc;
@@ -215,7 +222,8 @@ export class OctaveProcess extends EventEmitter {
     let rest = text.slice(last);
     if (!this.carry && this.initialized) {
       if (rest.endsWith(DEBUG_PROMPT)) {
-        this.emitOut(rest.slice(0, -DEBUG_PROMPT.length), 'out');
+        // Stopped again in code run at a debugger prompt: Octave then shows the depth, "[1]debug> ".
+        this.emitOut(rest.slice(0, -DEBUG_PROMPT.length).replace(/\[\d+\]$/, ''), 'out');
         this.debugSince = Date.now();
         this.debugTimer = setTimeout(() => this.confirmDebugPrompt(), STDERR_SETTLE_MS);
         return;

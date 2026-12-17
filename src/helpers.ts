@@ -53,6 +53,39 @@ function back(old, d)
 end
 `,
 
+  // Run Section / Run Selection: the temporary script NAME in the caller's workspace (the base workspace, or the frame
+  // the debugger is in), after FUNS, the script with the functions it needs. Both are in this folder (sectionFiles.ts).
+  '__vsc_section__.m': String.raw`function __vsc_section__(name, funs)
+  % VS Code: run a section of a file, by name so that breakpoints are honoured.
+  if (exist(name, "file") != 2 || (! isempty(funs) && exist(funs, "file") != 2))
+    rehash();
+  end
+  if (! isempty(funs))
+    evalin("caller", funs);
+  end
+  evalin("caller", name);
+end
+`,
+
+  // Whether Octave finds FILE by its name: "run", "path" (its folder is not on the path), "folder" (a file in the
+  // current folder has the same name) or "variable" (a variable has the name).
+  '__vsc_runcheck__.m': String.raw`function __vsc_runcheck__(file)
+  % VS Code: can FILE be run by typing its name?
+  [d, name] = fileparts(file);
+  w = which(name);
+  if (evalin("caller", sprintf("exist('%s', 'var')", name)) == 1)
+    r = "variable";
+  elseif (! isempty(w) && __vsc_same__(w, file))
+    r = "run";
+  elseif (exist(fullfile(pwd(), [name ".m"]), "file") == 2)
+    r = "folder";
+  else
+    r = "path";
+  end
+  printf("%sRUN%s%s%s", char(29), char(31), r, char(30));
+end
+`,
+
   // Replace the breakpoints of one file. Prints one BP record (requested line, actual line or -1) per line.
   '__vsc_bp__.m': String.raw`function __vsc_bp__(file, lines, doclear)
   % VS Code: set the breakpoints of FILE to LINES. DOCLEAR drops the cached parse first (file was saved).
@@ -60,7 +93,9 @@ end
   added = false;
   try
     w = which(name);
-    if (isempty(w) || !__vsc_same__(w, file))
+    if (isempty(w) && __vsc_same__(d, fileparts(mfilename("fullpath"))))
+      rehash();   % a new section script in this folder, which must stay on the path
+    elseif (isempty(w) || !__vsc_same__(w, file))
       addpath(d);
       added = true;
     end

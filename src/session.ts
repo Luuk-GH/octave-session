@@ -10,6 +10,8 @@ import { OctaveManual } from './language/manual';
 import { Interrupter } from './interrupt';
 import { resolveOctave } from './locator';
 import { OctaveProcess, OctaveState, PromptKind, QueryResult } from './octaveProcess';
+import { SectionFiles } from './sectionFiles';
+import { CodePart, TEMP_SCRIPT } from './sectionCode';
 import { OctaveTerminal } from './terminal';
 
 /** Which Command Window opens by default: the HTML one in the panel, or the raw terminal. */
@@ -35,6 +37,9 @@ export class SessionManager implements vscode.Disposable {
   private tempCounter = 0;
   private lastTempFile: string | undefined;
   private awaitingRestart = false;
+  private commandId = 0;
+  /** Temporary scripts of Run Section and Run Selection. */
+  readonly sections = new SectionFiles(path.join(this.tempDir, 'helpers'), f => this.breakpoints.forget(f));
   private disposables: vscode.Disposable[] = [];
   private readonly views = new Set<ConsoleView>();
   private webview: CommandWindowReveal | undefined;
@@ -44,6 +49,11 @@ export class SessionManager implements vscode.Disposable {
   /** Octave's current folder as last asked (see currentFolder); stale once anything ran since. */
   private cwd: string | undefined;
   private cwdStale = true;
+  private folder: string | undefined;      // as last told to the views
+  private folderTimer?: NodeJS.Timeout;
+  private readonly folderEmitter = new vscode.EventEmitter<string | undefined>();
+  /** Octave's current folder changed (undefined: no session). */
+  readonly onDidChangeFolder = this.folderEmitter.event;
   private readonly manual = new OctaveManual();
   /** Executable and OCTAVE_VERSION of the current (or last) process, for documentation links. */
   private octaveExe: string | undefined;
@@ -76,7 +86,7 @@ export class SessionManager implements vscode.Disposable {
     // The extension loads in every window (for the MCP server); only show the item where Octave is used.
     const reveal = (d: vscode.TextDocument) => { if (d.languageId === 'octave') { this.revealUi(); } };
     vscode.workspace.textDocuments.forEach(reveal);
-    this.disposables.push(this.status, this.promptEmitter, this.outputEmitter, this.exitEmitter, this.stateEmitter, this.openVarEmitter,
+    this.disposables.push(this.status, this.promptEmitter, this.outputEmitter, this.exitEmitter, this.stateEmitter, this.openVarEmitter, this.folderEmitter,
       vscode.workspace.onDidOpenTextDocument(reveal),
       // A saved function may have a new signature or help text.
       vscode.workspace.onDidSaveTextDocument(d => { if (/\.m$/i.test(d.fileName)) { this.helpCache.clear(); } }),
@@ -173,11 +183,44 @@ export class SessionManager implements vscode.Disposable {
   async execute(line: string, display = line): Promise<PromptKind> {
     const proc = await this.ensureStarted();
     this.reveal(true);
-    if (proc.state !== 'idle' || proc.queuedCount > 0) {
-      this.log.info(`queued while ${proc.state}: ${display}`);
-    }
     this.breakpoints.flush();
-    return proc.sendLine(line, () => this.forViews(v => v.echoCommand(display)));
+    const id = ++this.commandId;
+    let shown = false;
+    const unqueue = () => { if (shown) { shown = false; this.forViews(v => v.unqueueCommand?.(id)); } };
+    const done = proc.sendLine(line, () => { unqueue(); this.forViews(v => v.echoCommand(display)); }, id);
+    if (proc.waitsForCommand(id)) {
+      this.log.info(`queued while ${proc.state}: ${display}`);
+      shown = true;
+      this.forViews(v => v.queueCommand?.(id, display));
+    }
+    const kind = await done;
+    unqueue();   // dropped before it ran (Stop, its x, Octave gone)
+    return kind;
+  }
+
+  /** Drop a queued command before it runs. */
+  cancelQueued(id: number): void { this.proc?.cancelLine(id); }
+
+  /**
+   * Run code of a document (Run Section, Run Selection) with its own line numbers, so errors and the debugger name the
+   * right line and its breakpoints apply, and with the functions of the document that it calls.
+   */
+  async runCode(doc: vscode.TextDocument, parts: CodePart[], display: string): Promise<PromptKind> {
+    await this.ensureStarted();
+    const run = this.state === 'more' ? undefined : this.sections.prepare(doc, parts);
+    if (!run) { return this.executeBlock(parts.map(p => p.text).join('\n'), display); }
+    this.syncSectionBreakpoints();
+    const kind = await this.execute(`__vsc_section__("${run.code.name}", "${run.functions?.name ?? ''}");`, display);
+    if (kind !== 'debug') { this.sections.done(run, kind !== 'cancelled'); return kind; }
+    // Stopped at a breakpoint in it: it is in use until the top-level prompt is back.
+    const subs = [this.onDidPrompt(e => { if (e.kind === 'ready') { end(); } }), this.onDidExit(() => end())];
+    const end = () => { subs.forEach(s => s.dispose()); this.sections.done(run, true); };
+    return kind;
+  }
+
+  /** Give the temporary scripts in use the breakpoints of their documents (sent with the next flush). */
+  syncSectionBreakpoints(): void {
+    for (const b of this.sections.breakpoints()) { this.breakpoints.set(b.file, b.lines); }
   }
 
   /** Run a hidden line (not echoed, output returned). Starts the session if needed. */
@@ -200,6 +243,22 @@ export class SessionManager implements vscode.Disposable {
     return this.execute(`run(${octaveString(file)})`, `run('${path.basename(file)}')`);
   }
 
+  /** Whether typing the script's or function's name would run this file (see __vsc_runcheck__); undefined: not known. */
+  async runCheck(file: string): Promise<'run' | 'path' | 'folder' | 'variable' | undefined> {
+    const r = await this.query(`__vsc_runcheck__(${octaveString(file)});`);
+    return parseRecords(r.out).find(f => f[0] === 'RUN')?.[1] as 'run' | 'path' | 'folder' | 'variable' | undefined;
+  }
+
+  /** Run a file that Octave finds by its name, as if the name was typed. */
+  runByName(file: string): Promise<PromptKind> {
+    this.breakpoints.markStale(file);
+    this.breakpoints.invalidateAll();
+    return this.execute(path.basename(file, path.extname(file)));
+  }
+
+  /** Show a note in the Command Window. */
+  note(text: string): void { this.forViews(v => v.info(text)); }
+
   /**
    * What Octave's command line would complete for `prefix`: workspace variables (of the current frame when
    * stopped in the debugger), struct fields, keywords and functions on the path, with their kind.
@@ -210,7 +269,7 @@ export class SessionManager implements vscode.Disposable {
     if (!proc || (proc.state !== 'idle' && proc.state !== 'debug')) { return undefined; }
     const r = await withTimeout(proc.query(`__vsc_complete__(${octaveLiteral(prefix)});`, { background: true }), timeoutMs);
     if (!r || r.kind === 'cancelled') { return undefined; }
-    return parseRecords(r.out).filter(f => f.length === 2).map(([k, n]) => [n, k as CompletionKind]);
+    return parseRecords(r.out).filter(f => f.length === 2 && !TEMP_SCRIPT.test(f[1])).map(([k, n]) => [n, k as CompletionKind]);
   }
 
   /**
@@ -259,6 +318,22 @@ export class SessionManager implements vscode.Disposable {
     return dir || this.cwd;
   }
 
+  /** Ask for the current folder soon, after something ran, and tell the views when it changed. */
+  private refreshFolder(): void {
+    clearTimeout(this.folderTimer);
+    this.folderTimer = setTimeout(async () => {
+      const f = await this.currentFolder().catch(() => undefined);
+      if (f && this.proc) { this.setFolder(f); }
+    }, 100);
+  }
+
+  private setFolder(folder: string | undefined): void {
+    if (folder === undefined) { clearTimeout(this.folderTimer); }
+    if (folder === this.folder) { return; }
+    this.folder = folder;
+    this.folderEmitter.fire(folder);
+  }
+
   /** Usage forms and a short description of a function from Octave's help, cached per Octave process. */
   helpFor(name: string): Promise<HelpInfo | undefined> {
     const hit = this.helpCache.get(name);
@@ -268,6 +343,7 @@ export class SessionManager implements vscode.Disposable {
     const p = withTimeout(proc.query(`__vsc_sig__(${octaveLiteral(name)});`, { background: true }), 2000).then(async r => {
       if (!r || r.kind === 'cancelled') { this.helpCache.delete(name); return undefined; }
       const info = helpFromRecords(name, parseRecords(r.out));
+      if (info?.file) { info.file = this.sections.originalPath(info.file) ?? info.file; }
       // The manual's index is a local file: no network until a Documentation link is clicked.
       if (info) { info.docUrl = await this.manual.urlFor(name, this.octaveExe, this.octaveVersion, info.file).catch(() => undefined); }
       return info;
@@ -300,7 +376,8 @@ export class SessionManager implements vscode.Disposable {
     const proc = this.proc;
     if (!proc || (proc.state !== 'idle' && proc.state !== 'debug')) { return undefined; }
     const r = await withTimeout(proc.query(`printf("%s", which(${octaveLiteral(name)}));`, { background: true }), 2000);
-    const f = r && r.kind !== 'cancelled' ? r.out.trim() : '';
+    const found = r && r.kind !== 'cancelled' ? r.out.trim() : '';
+    const f = this.sections.originalPath(found) ?? found;   // a function of a script, defined by Run Section
     return f && fs.existsSync(f) ? f : undefined;
   }
 
@@ -510,6 +587,7 @@ export class SessionManager implements vscode.Disposable {
     const info = (text: string) => this.forViews(v => v.info(text));
     proc.on('output', (text, stream) => {
       if (this.proc !== proc || !text) { return; }  // late output of a replaced process
+      text = this.sections.rewrite(text);
       this.forViews(v => v.writeOutput(text, stream));
       this.outputEmitter.fire({ text, stream });
     });
@@ -529,11 +607,12 @@ export class SessionManager implements vscode.Disposable {
       // Only show a prompt once nothing else is queued, so queued runs don't leave stray prompts behind.
       if (proc.queuedCount === 0) { this.forViews(v => v.showPrompt(kind)); }
       this.promptEmitter.fire({ kind, hidden });
-      if (!hidden && kind !== 'more') { this.scheduleFigureEvents(proc, 300); }
+      if (!hidden && kind !== 'more') { this.scheduleFigureEvents(proc, 300); this.refreshFolder(); }
     });
     proc.on('exit', code => {
       if (this.proc !== proc) { return; }  // replaced: stopProcess already told listeners
       this.helpCache.clear();
+      this.setFolder(undefined);
       this.exitEmitter.fire();
       this.forViews(v => v.resetInput());
       info(`Octave exited (code ${code}). Press Enter to start a new session.`);
@@ -597,6 +676,7 @@ export class SessionManager implements vscode.Disposable {
     for (const cmd of cfg.get<string[]>('startupCommands') ?? []) {
       if (cmd.trim()) { await proc.sendLine(cmd, () => this.forViews(v => v.echoCommand(cmd))); }
     }
+    this.refreshFolder();
     return proc;
   }
 
@@ -615,6 +695,7 @@ export class SessionManager implements vscode.Disposable {
     this.proc = undefined;
     this.helpCache.clear();   // a restarted session may have another path (and Octave)
     this.cwd = undefined;
+    this.setFolder(undefined);
     // Its own exit event is ignored from here on (it is no longer the current process), so tell listeners now.
     if (proc && proc.state !== 'exited') { this.exitEmitter.fire(); this.forViews(v => v.resetInput()); }
     proc?.dispose();

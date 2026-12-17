@@ -44,6 +44,10 @@ assert.deepStrictEqual(classifyErrLines('thing\nerror: boom\n', st),
 st = newErrState();
 classifyErrLines('error: x ', st);
 assert.deepStrictEqual(classifyErrLines('warning: y\n', st), [{ text: 'warning: y\n', cls: 'err' }]);
+// All lines of a warning and its stack are yellow, until another message starts.
+st = newErrState();
+assert.deepStrictEqual(classifyErrLines('warning: one\ntwo\nwarning: called from\n    f at line 3 column 1\n', st).map(s => s.cls), ['warn', 'warn', 'warn', 'warn']);
+assert.deepStrictEqual(classifyErrLines('error: x\nerror: called from\n    f at line 3 column 1\n', st).map(s => s.cls), ['err', 'err', 'err']);
 // The debugger location and its code line are dim, also when the code line comes in the next chunk.
 st = newErrState();
 assert.deepStrictEqual(classifyErrLines('stopped in f at line 3 [C:\\f.m]\n', st).map(s => s.cls), ['dbg']);

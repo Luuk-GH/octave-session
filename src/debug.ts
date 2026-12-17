@@ -27,6 +27,7 @@ export function registerDebugger(context: vscode.ExtensionContext, session: Sess
     for (const f of known) { if (!byFile.has(f)) { session.breakpoints.set(f, []); } }
     known.clear();
     for (const [f, lines] of byFile) { session.breakpoints.set(f, lines); known.add(f); }
+    session.syncSectionBreakpoints();
     session.breakpoints.flush();
   };
 

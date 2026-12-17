@@ -73,8 +73,8 @@ export interface ErrState { lineOpen: boolean; cls: ErrClass; afterStop: boolean
 export const newErrState = (): ErrState => ({ lineOpen: false, cls: 'err', afterStop: false });
 
 /**
- * Split error-stream text into lines (each keeps its \n) with their colour: warnings yellow, errors red, the
- * debugger's location ("stopped in ..." and the "N: code" line after it) dim. A line that a chunk boundary cut in
+ * Split error-stream text into lines (each keeps its \n) with their colour: warnings yellow (every line of the message
+ * and their "called from" frames), errors red, the debugger's location ("stopped in ..." and the "N: code" line after it) dim. A line that a chunk boundary cut in
  * two keeps the colour of its first part.
  */
 export function classifyErrLines(text: string, st: ErrState): { text: string; cls: ErrClass }[] {
@@ -88,7 +88,9 @@ export function classifyErrLines(text: string, st: ErrState): { text: string; cl
       const isStop = /^stopped in /.test(seg);
       const isCodeLine = st.afterStop && /^\d+: /.test(seg);
       st.afterStop = isStop;
-      cls = isStop || isCodeLine ? 'dbg' : /^\s*warning:/.test(seg) ? 'warn' : 'err';
+      // Lines without a heading of their own belong to the message before them, until another one starts.
+      const inWarning = st.cls === 'warn' && !/^(error|parse error|syntax error)\b/.test(seg);
+      cls = isStop || isCodeLine ? 'dbg' : /^\s*warning:/.test(seg) || inWarning ? 'warn' : 'err';
     }
     st.cls = cls;
     st.lineOpen = !seg.endsWith('\n');

@@ -40,6 +40,12 @@ export interface PathChoice { label: string; insert: string; folder: boolean; }
 export type ToWebview =
   | { type: 'config'; settings: WebviewSettings }
   | { type: 'echo'; text: string; prompt: string }
+  /** A command that waits behind the running one; until `unqueued`. */
+  | { type: 'queued'; id: number; text: string }
+  | { type: 'unqueued'; id: number }
+  /** A dropped file that was not found on disk: send its bytes (the user wants a copy), or forget it. */
+  | { type: 'sendDropBytes'; id: number }
+  | { type: 'forgetDrop'; id: number }
   | { type: 'output'; text: string; stream: 'out' | 'err' }
   | { type: 'trimmed'; lines: number }    // replay: this many earlier lines of the command's output were dropped
   | { type: 'skipped'; lines: number }    // Stop: this many lines of output were skipped until the prompt
@@ -59,6 +65,11 @@ export type FromWebview =
   | { type: 'ready' }
   | { type: 'submit'; code: string }
   | { type: 'stop' }
+  | { type: 'cancelQueued'; id: number }
+  | { type: 'dropFiles'; uris: string[] }
+  /** A file dropped from outside VS Code (the webview cannot see its path), and its bytes when asked for. */
+  | { type: 'dropFileInfo'; id: number; name: string; size: number; lastModified: number }
+  | { type: 'dropFileData'; id: number; name: string; data: Uint8Array }
   | { type: 'complete'; id: number; prefix: string }
   /** File and folder names for the path typed so far, relative to Octave's current folder (see webview/pathArgs.ts). */
   | { type: 'completePaths'; id: number; typed: string; quote: '' | "'" | '"' }
@@ -79,6 +90,9 @@ export type TestAction =
   | { kind: 'clickLink'; index: number }
   | { kind: 'toggleCollapse'; index: number }
   | { kind: 'clickStop' }
+  | { kind: 'cancelQueued'; index: number }
+  /** A file dragged from outside VS Code (only its bytes, base64), dropped on the input line. */
+  | { kind: 'dropFile'; name: string; base64: string; lastModified?: number }
   | { kind: 'hoverShow'; word: string }
   | { kind: 'hover'; word: string }
   | { kind: 'ping' }                       // round trip only: how quickly the webview answers
@@ -116,6 +130,9 @@ export interface Snapshot {
   links: { text: string; file?: string; func?: string; line?: number }[];
   collapsed: number;       // number of collapsed output blocks
   completions: string[];   // labels in the open completion pop-up
+  completionSelected: number;   // index of the selected one, -1: none
+  queued: string[];        // commands shown as waiting
+  warningText: string;     // text of warning-styled spans
   tooltip: string;         // text of the signature box (usage forms while typing a call)
   stopVisible: boolean;
   highlighted: string[];   // token classes used in the input line (syntax highlighting)

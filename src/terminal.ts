@@ -55,6 +55,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
   private inputEnabled = false; // a prompt is shown and the line editor is live
   private promptText = PROMPT;
   private basePrompt = PROMPT;  // '>> ' at top level, 'K>> ' while stopped in the debugger
+  private inWarning = false;    // stderr lines belong to a warning
   private skipCodeLine = false; // the next stderr line is the code line of a hidden stop message
   private typeahead = '';       // keystrokes received while Octave was busy
   private atLineStart = true;   // whether the last output ended with a newline
@@ -117,7 +118,10 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
         }
         return true;
       }).map(seg => {
-        const color = /^\s*warning:/.test(seg) ? YELLOW : RED;
+        // All lines of a warning (and its "called from" frames) are yellow, until another message starts.
+        if (/^\s*warning:/.test(seg)) { this.inWarning = true; }
+        else if (/^(error|parse error|syntax error)\b/.test(seg)) { this.inWarning = false; }
+        const color = this.inWarning ? YELLOW : RED;
         return seg.endsWith('\n') ? color + seg.slice(0, -1) + RESET + '\n' : color + seg + RESET;
       }).join('');
       if (!body) { return; }
@@ -164,6 +168,7 @@ export class OctaveTerminal implements vscode.Pseudoterminal, ConsoleView {
 
   /** Disable input (Octave busy). */
   setBusy(): void {
+    this.inWarning = false;
     if (this.inputEnabled) { this.inputEnabled = false; }
     this.stdinMode = false;
   }

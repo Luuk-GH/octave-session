@@ -196,6 +196,13 @@ export class OctaveDebugAdapter implements vscode.DebugAdapter {
       totalFrames: all.length,
       stackFrames: shown.map(f => {
         const internal = /[\\/]share[\\/]octave[\\/]/i.test(f.file);
+        const doc = this.session.sections.original(f.file);   // in a temporary script of Run Section: show the document
+        if (doc) {
+          const name = doc.path.replace(/^.*\//, '');
+          const section = this.session.sections.original(f.name) ? `${name} (section)` : f.name;
+          return { id: f.id, name: section, line: f.line, column: Math.max(1, f.column),
+            source: { name, path: doc.scheme === 'file' ? doc.fsPath : doc.toString() } };
+        }
         return {
           id: f.id, name: f.name, line: f.line, column: Math.max(1, f.column),
           source: f.file ? { name: path.basename(f.file), path: f.file, presentationHint: internal ? 'deemphasize' : undefined } : undefined,

@@ -5,6 +5,9 @@
 export interface ConsoleView {
   /** A command the session sends on the user's behalf (shown as `>> code`). */
   echoCommand(display: string): void;
+  /** A command that waits behind the running one, until it starts or is dropped (then unqueueCommand). */
+  queueCommand?(id: number, display: string): void;
+  unqueueCommand?(id: number): void;
   /** Octave output. */
   writeOutput(text: string, stream: 'out' | 'err'): void;
   /** Octave waits for the next command ('more': a continuation line). */

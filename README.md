@@ -17,6 +17,10 @@ Run the current file (**F5** or ▶), the current `%%` section (**Ctrl+Enter**),
 (**F9**). Everything runs in the same session, in the base workspace, and shows up in the Command Window.
 **Ctrl+Shift+Enter** runs the section and moves to the next one; **Ctrl+Down/Up** go to the next/previous section.
 
+- Sections and selections stop at your breakpoints, their errors name the line in your file, and they can call
+  functions defined anywhere in the same script.
+- F5 on a file that Octave does not find by its name asks, as in MATLAB: **Add to Path** or **Change Folder**.
+
 ![Run File with F5 fills the Workspace view on the left with data, names, s and grades while the output appears in the Octave Command Window; Ctrl+Enter runs the Grades section and F9 a selected expression; then Ctrl+Shift+Enter runs the first section and moves the cursor to the next one, twice](media/gifs/run.gif)
 
 ### Command Window
@@ -42,12 +46,19 @@ same session that Run, the debugger and the MCP server use: one Octave process, 
 - **Signature box** while you type a call: the function's usage forms (`linspace (start, end, n)  2 of 2`) with the
   current argument in bold; **Alt+↑/↓** switches forms, ⓘ opens the documentation.
 - **Completion** pop-up from the live session (variables, struct fields, functions on the path; **Ctrl+Space** or
-  **Tab**) and a **help tooltip** when you hover a name (usage, description, the defining file and, for Octave's own
-  functions, a **Documentation** link to the online manual for your version). These only ask Octave when it is idle.
+  **Tab**). **Tab** takes the first entry, **↑/↓** and then Enter another one; Enter alone runs what you typed.
+- **Help tooltip** when you hover a name: usage, description, the defining file and, for Octave's own functions, a
+  **Documentation** link to the online manual for your version. Like completion, it only asks Octave when it is idle.
 - `edit name` and `open name` open scripts and functions (also Octave's own) in the VS Code editor; `edit newname`
   creates `newname.m` in the current folder, and `edit` alone opens a new untitled file. `open name` of a variable
   opens it in the variable viewer, as in MATLAB.
-- Run File (F5) adds the script's name to the command history, so ↑ runs it again.
+- Run File (F5) adds the script's name to the command history and Run Selection (F9) the selected code, so ↑ runs it
+  again.
+- Commands entered while Octave is busy are shown dimmed until they run; **×** drops one, Stop drops them all.
+- Octave's **current folder** is shown in the title, with a button to change it.
+- **`.mat` files** load with a double-click in the Explorer, by dragging them into the editor area or (from Windows
+  Explorer) onto the Command Window, or with right-click → *Load into Octave*. A single click only shows a page with a
+  *Load* button.
 - The classic terminal view is still there: *Octave: Show Command Window as Terminal* (or the terminal icon in the
   Command Window's title bar), with history (↑/↓ with prefix search), Ctrl+C and Tab completion. Both views show
   the same session; `octave.commandWindow.view` chooses which one opens by default.
@@ -209,7 +220,11 @@ code review), as a Claude Code plugin or plain `SKILL.md` folders for other agen
   runs (like `edit`, `open` and `openvar`), so the Command Window knows when Octave waits for an answer. `pause` with no
   argument waits for Enter in the Command Window (Octave's own `pause` waits for a key in a hidden console window).
   `which input` shows the wrapper; it calls Octave's built-in function.
-- Scripts are run by name from their own folder, like MATLAB. A file name that isn't a valid Octave name
+- A script's own functions exist only once Octave has reached their definition, so F5 on a script that calls a function
+  defined further down fails in Octave (not in MATLAB). Define it first, or run the code as a section.
+- **`.mat` files with another extension that opens them** (such as *MATLAB Command Window*): VS Code asks once which one
+  to use; right-click a file → *Open With…* to change it.
+- Scripts are run by name, like MATLAB. A file name that isn't a valid Octave name
   (spaces, dashes) still runs, but without breakpoints.
 - **Ctrl+Up/Down** move between `%%` sections in Octave editors instead of scrolling the editor by a line. Your own
   `keybindings.json` entries for these keys (or for F5, Ctrl+Enter, Ctrl+Shift+Enter, F9, Ctrl+F10) win over the

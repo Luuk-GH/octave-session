@@ -44,6 +44,8 @@ The gap: every existing tool starts its own process. None of them offers a share
    Explorer folder menu, Workspace rename/edit/sort, variable viewer, Command History pop-up, path completion,
    signature box, output-flood handling
 9. Editor tooling (0.4.0): Octave file icon, Go to Definition, Find References, Rename, formatting, syntax-error diagnostics
+10. From the MATLAB Command Window extension (0.5.0): line-aligned sections with breakpoints, F5 path question, queued
+   commands, current folder in the title, loading .mat files
 
 ## Not yet done (compared with MathWorks' MATLAB extension)
 - Code analysis / linting with quick fixes (warnings such as unused variables; MISS_HIT is an option).

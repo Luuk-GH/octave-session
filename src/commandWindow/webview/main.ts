@@ -1,7 +1,7 @@
 // The Command Window webview: an HTML output area and a CodeMirror 6 input line. It only renders and
 // edits; everything runs in the extension's shared Octave session (see ../provider.ts).
 import { acceptCompletion, autocompletion, closeCompletion, Completion, CompletionContext, CompletionResult,
-  completionStatus, currentCompletions, startCompletion } from '@codemirror/autocomplete';
+  completionStatus, currentCompletions, selectedCompletionIndex, setSelectedCompletion, startCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history as undoHistory, historyKeymap, indentMore, insertNewlineAndIndent } from '@codemirror/commands';
 import { bracketMatching, HighlightStyle, StreamLanguage, StringStream, syntaxHighlighting } from '@codemirror/language';
 import { octave } from '@codemirror/legacy-modes/mode/octave';
@@ -23,6 +23,7 @@ const post = (m: FromWebview) => vscode.postMessage(m);
 const outputEl = document.getElementById('output')!;
 const promptEl = document.getElementById('prompt')!;
 const stopEl = document.getElementById('stop') as HTMLButtonElement;
+const queueEl = document.getElementById('queue')!;
 const sigEl = document.getElementById('sigbox')!;
 const inputRowEl = document.getElementById('inputRow')!;
 const testHooks = document.body.dataset.testHooks === 'true';
@@ -93,6 +94,93 @@ outputEl.addEventListener('mouseup', e => {
   if ((e.target as HTMLElement).closest('a, button')) { return; }
   if (!window.getSelection()?.toString()) { editor.focus(); }
 });
+// ---- commands waiting behind the running one ----
+/** A command waiting behind the running one: shown dimmed under the output, with × to drop it, until it starts. */
+function showQueued(id: number, text: string): void {
+  const row = document.createElement('div');
+  row.className = 'queued';
+  row.dataset.id = String(id);
+  const p = document.createElement('span');
+  p.className = 'cmd-prompt';
+  p.textContent = '>> ';
+  const code = document.createElement('span');
+  code.className = 'cmd-code';
+  code.append(highlightedCode(text));
+  const tag = document.createElement('span');
+  tag.className = 'queued-tag';
+  tag.textContent = 'queued';
+  const x = document.createElement('button');
+  x.className = 'queued-cancel';
+  x.title = 'Remove from the queue';
+  x.textContent = '×';
+  x.addEventListener('click', () => { post({ type: 'cancelQueued', id }); editor.focus(); });
+  row.append(p, code, tag, x);
+  queueEl.append(row);
+  queueEl.hidden = false;
+}
+
+function unqueue(id: number): void {
+  queueEl.querySelector(`.queued[data-id="${id}"]`)?.remove();
+  queueEl.hidden = !queueEl.childElementCount;
+}
+
+// ---- files dropped on the window ----
+// Drop .mat files to load them, from Windows Explorer (or another app). Drags from VS Code's own Explorer never arrive
+// here: VS Code blocks webviews during workbench drags (unless Shift is held), and even then the drop did not arrive
+// (Chromium keeps drags between the workbench and the webview's process apart).
+// The handlers run in the capture phase and stop the events there: VS Code's webview host listens on this window
+// and would otherwise block the webview as soon as files are dragged over it, and CodeMirror would paste the file's
+// bytes into the input line.
+const DROP_TYPES = ['application/vnd.code.uri-list', 'resourceurls', 'codefiles', 'text/uri-list'];
+const canDrop = (e: DragEvent) => !!e.dataTransfer && [...DROP_TYPES, 'Files'].some(t => e.dataTransfer!.types.includes(t));
+for (const type of ['dragenter', 'dragover'] as const) {
+  document.addEventListener(type, e => {
+    if (!canDrop(e)) { return; }
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer!.dropEffect = 'copy';
+    document.body.classList.add('drop-target');
+  }, true);
+}
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) { document.body.classList.remove('drop-target'); } }, true);
+document.addEventListener('drop', e => {
+  document.body.classList.remove('drop-target');
+  if (!canDrop(e)) { return; }
+  e.preventDefault();
+  e.stopPropagation();
+  const dt = e.dataTransfer!;
+  const uris = droppedUris(dt);
+  if (uris.length || !dt.files.length) { post({ type: 'dropFiles', uris }); return; }
+  // From outside VS Code the webview gets no path: the extension looks for the file by name, size and date and loads
+  // that; only when it is not found (and the user agrees) are the bytes sent, to load a copy.
+  const mats = [...dt.files].filter(f => /\.mat$/i.test(f.name));
+  if (!mats.length) { post({ type: 'dropFiles', uris: [] }); return; }
+  for (const f of mats) {
+    const id = ++dropId;
+    droppedFiles.set(id, f);
+    post({ type: 'dropFileInfo', id, name: f.name, size: f.size, lastModified: f.lastModified });
+  }
+}, true);
+let dropId = 0;
+const droppedFiles = new Map<number, File>();
+/** The extension found no such file and the user chose to load a copy: send its bytes. */
+function sendDropBytes(id: number): void {
+  const f = droppedFiles.get(id);
+  droppedFiles.delete(id);
+  f?.arrayBuffer().then(b => post({ type: 'dropFileData', id, name: f.name, data: new Uint8Array(b) }), () => undefined);
+}
+
+/** The file URIs in a drop: VS Code's own list (JSON array or lines), else the standard uri-list. */
+function droppedUris(dt: DataTransfer): string[] {
+  for (const t of DROP_TYPES) {
+    const v = dt.getData(t).trim();
+    if (!v) { continue; }
+    if (v.startsWith('[')) { try { return (JSON.parse(v) as unknown[]).map(String); } catch { /* not JSON */ } }
+    return v.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  }
+  return [];
+}
+
 // The webview gets the focus (its tab clicked, the view shown, Alt+Tab back) without the input line having it,
 // so CodeMirror draws no cursor: put the cursor in the input line, unless text is selected (to copy it).
 window.addEventListener('focus', () => {
@@ -265,6 +353,18 @@ function submit(view: EditorView): boolean {
 
 const stop = () => { output.stop(); post({ type: 'stop' }); return true; };
 
+/** Enter runs what is typed; only an entry picked in the completion list with the arrow keys goes on the line. */
+function enterKey(v: EditorView): boolean {
+  if (completionStatus(v.state) === 'active' && (selectedCompletionIndex(v.state) ?? -1) >= 0) { return acceptCompletion(v); }
+  closeCompletion(v);
+  return submit(v);
+}
+/** Tab: the selected entry, else the first. */
+function acceptTopCompletion(v: EditorView): boolean {
+  if ((selectedCompletionIndex(v.state) ?? -1) < 0) { v.dispatch({ effects: setSelectedCompletion(0) }); }
+  return acceptCompletion(v);
+}
+
 /** Esc: close the completion list, else the signature box, else clear the line. */
 function escapeKey(v: EditorView): boolean {
   if (completionStatus(v.state)) { return closeCompletion(v); }
@@ -274,7 +374,7 @@ function escapeKey(v: EditorView): boolean {
 }
 
 const inputKeys = Prec.high(keymap.of([
-  { key: 'Enter', run: v => (completionStatus(v.state) === 'active' ? acceptCompletion(v) : submit(v)) },
+  { key: 'Enter', run: enterKey },
   { key: 'Shift-Enter', run: insertNewlineAndIndent },
   {
     key: 'ArrowUp',
@@ -290,7 +390,7 @@ const inputKeys = Prec.high(keymap.of([
   {
     key: 'Tab',
     run: v => {
-      if (completionStatus(v.state) === 'active') { return acceptCompletion(v); }
+      if (completionStatus(v.state) === 'active') { return acceptTopCompletion(v); }
       const head = v.state.selection.main.head;
       const line = v.state.doc.lineAt(head);
       const before = line.text.slice(0, head - line.from);
@@ -347,7 +447,8 @@ const editor = new EditorView({
       bracketMatching(),
       octaveLanguage,
       syntaxHighlighting(highlightStyle),
-      autocompletion({ override: [completionSource], activateOnTyping: true, icons: true, defaultKeymap: true, maxRenderedOptions: 80 }),
+      autocompletion({ override: [completionSource], activateOnTyping: true, icons: true, defaultKeymap: true, maxRenderedOptions: 80,
+        selectOnOpen: false, interactionDelay: 0 }),
       helpHover,
       placeholderSlot.of(placeholder('Type an Octave command')),
       keymap.of([...historyKeymap, ...defaultKeymap]),
@@ -412,6 +513,10 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
   switch (m.type) {
     case 'config': settings = m.settings; break;   // applies to output blocks finished from now on
     case 'echo': output.echo(m.text, m.prompt); break;
+    case 'queued': showQueued(m.id, m.text); break;
+    case 'unqueued': unqueue(m.id); break;
+    case 'sendDropBytes': sendDropBytes(m.id); break;
+    case 'forgetDrop': droppedFiles.delete(m.id); break;
     case 'output': output.queueOutput(m.text, m.stream); break;
     case 'trimmed': output.trimmed(m.lines); break;
     case 'skipped': output.skipped(m.lines); break;
@@ -484,6 +589,26 @@ async function runTest(id: number, a: TestAction): Promise<void> {
       result = !!c;
       break;
     }
+    case 'cancelQueued': {
+      const btn = queueEl.querySelectorAll<HTMLElement>('button.queued-cancel')[a.index];
+      result = !!btn;
+      btn?.click();
+      break;
+    }
+    case 'dropFile': {   // like Windows Explorer: a File (no path) over the input line; VS Code's host listens on window
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob(a.base64), c => c.charCodeAt(0))], a.name, a.lastModified ? { lastModified: a.lastModified } : undefined));
+      let reachedWindow = 0;
+      const count = () => { reachedWindow++; };
+      const types = ['dragenter', 'dragover', 'drop'];
+      for (const type of types) { window.addEventListener(type, count); }
+      const before = editor.state.doc.toString();
+      for (const type of types) { editor.contentDOM.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true })); }
+      for (const type of types) { window.removeEventListener(type, count); }
+      await new Promise(r => setTimeout(r, 100));
+      result = { reachedWindow, inputChanged: editor.state.doc.toString() !== before };
+      break;
+    }
     case 'clickStop':
       result = !stopEl.hidden;
       stopEl.click();
@@ -516,6 +641,9 @@ function snapshot(): Snapshot {
     links,
     collapsed: outputEl.querySelectorAll('.block.collapsed').length,
     completions: currentCompletions(editor.state).map(c => c.label),
+    completionSelected: selectedCompletionIndex(editor.state) ?? -1,
+    queued: [...queueEl.querySelectorAll('.queued .cmd-code')].map(e => e.textContent ?? ''),
+    warningText: [...outputEl.querySelectorAll('.warn')].map(e => e.textContent).join(''),
     tooltip: sig.text,
     stopVisible: !stopEl.hidden,
     highlighted: [...classes],

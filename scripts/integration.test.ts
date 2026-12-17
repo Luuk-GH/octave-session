@@ -42,6 +42,13 @@ export async function run(): Promise<void> {
       return fs.existsSync(probeFile) ? fs.readFileSync(probeFile, 'utf8') : '<no probe file>';
     };
 
+    // F5 on a file that Octave does not find by name asks; parityTests answers it in other ways.
+    api.dialogs.warning = async (_t, ...b) => b.find(x => x === 'Add to Path') ?? b[0];
+    if (process.env.OCTAVE_IT_ONLY === 'parity') {  // quick runs: sections, F5 question, queue, folder, .mat files, input
+      await api.session.start();
+      await parityTests(api, probe);
+      return;
+    }
     if (process.env.OCTAVE_IT_ONLY === 'format') {  // quick runs: formatting and syntax diagnostics only
       await api.session.start();
       await formatAndDiagnosticsTests(api, probe);
@@ -1016,9 +1023,9 @@ export async function run(): Promise<void> {
       check('command window: completion pop-up lists workspace variables', s?.completions?.includes('zz_completion_var'),
         JSON.stringify({ c: s?.completions, input: s?.input, mode: s?.mode, cwMode: cw.inputMode, state: api.session.state,
           direct: await api.session.completeNames('zz_completion_v') }));
-      await key('Enter');
+      await key('Tab');
       s = await snap();
-      check('command window: Enter accepts the completion', s?.input === 'zz_completion_var', JSON.stringify(s?.input));
+      check('command window: Tab accepts the completion', s?.input === 'zz_completion_var', JSON.stringify(s?.input));
       await clearInput();
       await type('zz_st.');
       await key('Ctrl-Space');
@@ -1097,9 +1104,10 @@ export async function run(): Promise<void> {
       check('path completion: accepting a folder lists what is inside', s?.input === "load('alpha_dir\\" && JSON.stringify(s?.completions) === JSON.stringify(['inner_file.txt']),
         JSON.stringify({ input: s?.input, c: s?.completions }));
       await sleep(200);
+      await key('ArrowDown');
       await key('Enter');
       s = await snap();
-      check('path completion: Enter accepts a file name', s?.input === "load('alpha_dir\\inner_file.txt", JSON.stringify(s?.input));
+      check('path completion: Enter accepts a file name picked with the arrow keys', s?.input === "load('alpha_dir\\inner_file.txt", JSON.stringify(s?.input));
       await clearInput();
       await type('cd b');
       s = await until(x => x.completions.length > 0, 5000);
@@ -1244,6 +1252,7 @@ export async function run(): Promise<void> {
     }
 
     await variableViewerTests(api, testDir);
+    await parityTests(api, probe);
     await formatAndDiagnosticsTests(api, probe);
 
     // Restart gives a fresh workspace
@@ -1332,6 +1341,237 @@ async function navigationTests(api: OctaveExtensionApi, testDir: string): Promis
   await vscode.commands.executeCommand('octave.interrupt');
   await timeout(busyRun, 10000);
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+}
+
+/** 0.5.0: sections with their own line numbers, the F5 question, queued commands, the folder, .mat files, Enter. */
+async function parityTests(api: OctaveExtensionApi, probe: (expr: string) => Promise<string>): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration('octave');
+  await cfg.update('commandWindow.view', 'webview', vscode.ConfigurationTarget.Global);
+  const cw = api.commandWindow;
+  type Snap = import('../src/commandWindow/protocol').Snapshot;
+  await vscode.commands.executeCommand('octave.showTerminal');
+  for (let i = 0; i < 100 && !cw.isReady; i++) { await sleep(100); }
+  const snap = async () => (await cw.test({ kind: 'snapshot' })) as Snap;
+  const until = async (f: (s: Snap) => boolean, ms = 15000) => {
+    const end = Date.now() + ms;
+    let s = await snap();
+    while (Date.now() < end && !(s && f(s))) { await sleep(100); s = await snap(); }
+    return s;
+  };
+  const poll = async <T>(f: () => T | undefined | false, ms = 15000): Promise<T | undefined> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { const v = f(); if (v) { return v; } await sleep(100); }
+    return undefined;
+  };
+  const type = (text: string) => cw.test({ kind: 'type', text });
+  const key = (k: import('../src/commandWindow/protocol').TestKey) => cw.test({ kind: 'key', key: k });
+  const clear = () => vscode.commands.executeCommand('octave.commandWindow.clear');
+  const run = (c: string) => timeout(Promise.resolve(vscode.commands.executeCommand(c)), 30000);
+  const history = () => (cw as any).history as string[];
+  const dir = path.join(fs.realpathSync.native(os.tmpdir()), `octave-it-parity-${process.pid}`, 'project');
+  fs.mkdirSync(dir, { recursive: true });
+  const cwd0 = await probe('pwd');
+
+  // ---- sections ----
+  const file = path.join(dir, 'zz_par.m');
+  fs.writeFileSync(file, [
+    'p_a = 1;',                     // 1
+    '%% Calls a function below',    // 2
+    'p_b = p_twice(p_a)',           // 3
+    'p_f = @(x) p_twice(x) + 1;',   // 4
+    '%% Fails',                     // 5
+    'p_c = 1;',                     // 6
+    'p_d = p_missing + 1;',         // 7
+    '%% Functions',                 // 8
+    'function y = p_twice(x)',      // 9
+    '  y = 2 * x;',                 // 10
+    'end',                          // 11
+  ].join(EOL) + EOL);
+  const uri = vscode.Uri.file(file);
+  const ed = await vscode.window.showTextDocument(uri);
+  const at = (line: number) => { ed.selection = new vscode.Selection(line - 1, 0, line - 1, 0); };
+  const refocus = () => vscode.window.showTextDocument(uri);
+  await api.session.execute('clear all; p_a = 4;');
+  at(3);
+  let t0 = Date.now();
+  await run('octave.runSection');
+  log(`section: ran in ${Date.now() - t0} ms`);
+  check('section: calls a function defined further down', (await probe('p_b')) === '8', await probe('p_b'));
+  at(6);
+  await refocus(); await clear();
+  await run('octave.runSection');
+  check('section: function handles made in a section keep working', (await probe('p_f(3)')) === '7', await probe('p_f(3)'));
+  check('section: current folder is unchanged', (await probe('pwd')) === cwd0, await probe('pwd'));
+  let s = await snap();
+  check('section: an error names the line of the file', /zz_par_section_\d+ at line 7/.test(s.text) && !/__vsc_/.test(s.text), s.text);
+  const link = s.links.findIndex(l => /zz_par_section_\d+$/.test(l.func ?? ''));
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  await cw.test({ kind: 'clickLink', index: link });
+  const opened = await poll(() => vscode.window.activeTextEditor?.document.uri.fsPath === uri.fsPath && vscode.window.activeTextEditor);
+  check('section: the error link opens the file at that line', !!opened && opened.selection.active.line === 6, `${link} ${opened?.selection.active.line}`);
+  const ed2 = await refocus();
+  const at2 = (a: number, b = a, col = 0) => { ed2.selection = new vscode.Selection(a - 1, 0, b - 1, col); };
+  at2(3);
+  await run('octave.runSelection');
+  check('selection: a single line calls a function of the file', (await probe('p_b')) === '8' && history().at(-1) === 'p_b = p_twice(p_a)', JSON.stringify(history().slice(-2)));
+  check('completion does not offer the temporary scripts', !(await api.session.completeNames('zz_par'))?.some(([n]) => /_section_|_functions_/.test(n)));
+
+  // ---- breakpoints in sections ----
+  const events: { event: string; body?: any }[] = [];
+  const tracker = vscode.debug.registerDebugAdapterTrackerFactory('octave', {
+    createDebugAdapterTracker: () => ({ onDidSendMessage: (m: any) => { if (m.type === 'event') { events.push(m); } } }),
+  });
+  const stopped = (n: number) => poll(() => events.slice(n).find(e => e.event === 'stopped'));
+  const bp = (line: number) => new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line - 1, 0)));
+  const frames = async () => (await vscode.debug.activeDebugSession?.customRequest('stackTrace', { threadId: 1 }))?.stackFrames as any[] ?? [];
+  vscode.debug.addBreakpoints([bp(3), bp(10)]);
+  await sleep(500);
+  let n = events.length;
+  at2(3);
+  await api.session.execute('clear p_b p_f');
+  await refocus();
+  void vscode.commands.executeCommand('octave.runSection');
+  let ev = await stopped(n);
+  let st = await frames();
+  check('section: stops at a breakpoint in it', ev?.body?.reason === 'breakpoint' && st[0]?.line === 3 && st[0]?.source?.path === uri.fsPath && st.length === 1,
+    JSON.stringify([ev?.body, st]));
+  n = events.length;
+  await vscode.debug.activeDebugSession?.customRequest('continue', { threadId: 1 });
+  ev = await stopped(n);
+  st = await frames();
+  check('section: stops at a breakpoint in a function it calls', st[0]?.name === 'p_twice' && st[0]?.line === 10 && st[0]?.source?.path === uri.fsPath && st[1]?.line === 3,
+    JSON.stringify(st));
+  vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+  vscode.debug.addBreakpoints([bp(4)]);   // while stopped: the running section gets it too
+  await sleep(800);
+  n = events.length;
+  await vscode.debug.activeDebugSession?.customRequest('continue', { threadId: 1 });
+  ev = await stopped(n);
+  st = await frames();
+  check('section: a breakpoint added while stopped works', st[0]?.line === 4, JSON.stringify(st));
+  const ended = new Promise<void>(res => { const d = vscode.debug.onDidTerminateDebugSession(() => { d.dispose(); res(); }); });
+  for (let i = 0; i < 3 && vscode.debug.activeDebugSession; i++) {   // off the end of the section
+    n = events.length;
+    await vscode.debug.activeDebugSession.customRequest('next', { threadId: 1 });
+    await Promise.race([ended, poll(() => events.slice(n).some(e => e.event === 'stopped'), 5000)]);
+    log(`step: ${api.session.state} ${JSON.stringify((await frames().catch(() => [])).map(f => [f.name, f.line]))}`);
+  }
+  check('section: stepping off the end finishes it', (await timeout(ended, 10000)) !== 'timeout' && !!(await poll(() => api.session.state === 'idle')), api.session.state);
+  vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
+  await sleep(500);
+  n = events.length;
+  check('section: no stop after the breakpoints are gone', (await probe('p_f(1)')) === '3' && !events.slice(n).some(e => e.event === 'stopped'));
+  tracker.dispose();
+
+  // ---- colours of warnings ----
+  await clear();
+  await api.session.execute('warning("w one\\nw two"); error("after it");');
+  s = await until(x => x.mode === 'ready' && /after it/.test(x.text));
+  check('warning: every line is yellow, the error after it red', /w one[^]*w two/.test(s.warningText) && /after it/.test(s.errorText) && !/w two/.test(s.errorText),
+    JSON.stringify([s.warningText, s.errorText]));
+
+  // ---- F5 ----
+  const asked: string[] = [];
+  let answer: string | undefined;
+  api.dialogs.warning = async (t, ...b) => { asked.push(`${t} [${b.join(', ')}]`); return answer; };
+  await refocus(); await api.session.execute('clear all');
+  await run('octave.runFile');
+  check('F5: asks for a file that is not on the path; nothing runs without an answer', asked.length === 1 && /\[Add to Path, Change Folder\]$/.test(asked[0])
+    && (await probe('exist("p_a")')) === '0', JSON.stringify(asked));
+  answer = 'Add to Path';
+  await refocus(); await clear();
+  await run('octave.runFile');
+  s = await until(x => x.mode === 'ready' && /defined further down/.test(x.text), 5000);
+  check('F5: Add to Path runs it; the current folder stays', (await probe('p_a')) === '1' && (await probe('pwd')) === cwd0);
+  check('F5: says that a function is defined too late', /p_twice is defined further down in zz_par\.m \(line 9\)/.test(s.text), s.text.slice(-300));
+  await refocus();
+  await run('octave.runFile');
+  check('F5: does not ask again', asked.length === 2, String(asked.length));
+  await api.session.execute('clear p_a');
+  await type(history().at(-1) ?? '');
+  await key('Enter');
+  await until(x => x.mode === 'ready' && x.input === '');
+  await sleep(300);
+  check('F5: the name in the history runs the file again', history().at(-1) === 'zz_par' && (await probe('p_a')) === '1', JSON.stringify(history().slice(-1)));
+  await api.session.execute(`rmpath('${fwd(dir)}')`);
+  answer = 'Change Folder';
+  await refocus();
+  await run('octave.runFile');
+  check('F5: Change Folder', fwd(await probe('pwd')).toLowerCase() === fwd(dir).toLowerCase(), await probe('pwd'));
+  const desc = () => ((cw as any).view as vscode.WebviewView | undefined)?.description ?? '';
+  check('folder: shown in the title', !!(await poll(() => /octave-it-parity-\d+.project$/.test(desc()), 5000)), desc());
+  await api.session.execute(`cd('${fwd(cwd0)}')`);
+  check('folder: follows cd', !!(await poll(() => desc() && !/parity/.test(desc()), 5000)), desc());
+
+  // ---- queued commands ----
+  await clear();
+  await type('p_t = tic; while toc(p_t) < 4, end'); await key('Enter');
+  await until(x => x.mode === 'busy');
+  await type('p_q1 = 1'); await key('Enter');
+  await type('p_q2 = 2'); await key('Enter');
+  await refocus(); at2(3);
+  void vscode.commands.executeCommand('octave.runSection');
+  s = await until(x => x.queued.length === 3, 3000);
+  check('queue: waiting commands are shown', s.queued.length === 3 && s.queued[0] === 'p_q1 = 1' && /^% section/.test(s.queued[2]), JSON.stringify(s.queued));
+  await cw.test({ kind: 'cancelQueued', index: 0 });
+  s = await until(x => x.queued.length === 2, 3000);
+  check('queue: x drops one', s.queued[0] === 'p_q2 = 2', JSON.stringify(s.queued));
+  s = await until(x => x.mode === 'ready' && x.queued.length === 0);
+  await sleep(500);
+  check('queue: the others run and leave the list', s.queued.length === 0 && (await probe('[exist("p_q1") exist("p_q2") p_b]')) === '0  1  2', await probe('[exist("p_q1") exist("p_q2") p_b]'));
+  await type('p_t = tic; while toc(p_t) < 20, end'); await key('Enter');
+  await until(x => x.mode === 'busy');
+  await type('p_q3 = 3'); await key('Enter');
+  await until(x => x.queued.length === 1, 3000);
+  await cw.test({ kind: 'clickStop' });
+  s = await until(x => x.mode === 'ready');
+  check('queue: Stop drops what waits', s.queued.length === 0 && (await probe('exist("p_q3")')) === '0', JSON.stringify(s.queued));
+
+  // ---- Enter and Tab with the completion list ----
+  await api.session.query('zz_long_one = 1; zz_long = 2;');
+  await type('zz_lo'); await key('Ctrl-Space');
+  s = await until(x => x.completions.length > 1, 5000);
+  check('completion: nothing is selected when the list opens', s.completions.length > 1 && s.completionSelected === -1, JSON.stringify([s.completions, s.completionSelected]));
+  await key('Escape'); await key('Escape');
+  await type('zz_long'); await key('Ctrl-Space');
+  await until(x => x.completions.length > 1, 5000);
+  await clear(); await key('Enter');
+  s = await until(x => x.mode === 'ready' && /zz_long = 2/.test(x.text), 5000);
+  check('completion: Enter runs what is typed', /^>> zz_long$/m.test(s.text) && s.input === '', s.text);
+  await type('zz_lo'); await key('Ctrl-Space');
+  await until(x => x.completions.length > 1, 5000);
+  await key('ArrowDown'); await key('Enter');
+  s = await snap();
+  check('completion: Enter takes an entry picked with the arrow keys', /^zz_long/.test(s.input), s.input);
+  await key('Escape'); await key('Escape');
+
+  // ---- .mat files ----
+  const mat = path.join(dir, "it's data.mat");
+  await api.session.execute(`p_mat = 77; save('-mat', '${fwd(mat).replace(/'/g, "''")}', 'p_mat'); clear p_mat`);
+  await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(mat), 'octave.matFile', { preview: true });
+  await sleep(1500);
+  check('.mat: a preview does not load it', (await probe('exist("p_mat")')) === '0');
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(mat), { preview: false });
+  await poll(() => !vscode.window.tabGroups.all.some(g => g.tabs.length), 8000);
+  await poll(() => api.session.state === 'idle');
+  await sleep(500);
+  check('.mat: opening it loads it and closes the tab', (await probe('exist("p_mat")')) === '1' && !vscode.window.tabGroups.all.some(g => g.tabs.length));
+  await api.session.execute('clear p_mat');
+  await vscode.commands.executeCommand('octave.loadMatFile', vscode.Uri.file(mat));
+  await sleep(500);
+  check('.mat: Load into Octave in the Explorer menu', (await probe('p_mat')) === '77');
+  await api.session.execute(`clear p_mat; cd('${fwd(dir)}')`);
+  const r = await cw.test({ kind: 'dropFile', name: path.basename(mat), base64: fs.readFileSync(mat).toString('base64'), lastModified: fs.statSync(mat).mtimeMs });
+  await sleep(1500);
+  check('.mat: a file dropped on the Command Window is loaded from where it is', (await probe('p_mat')) === '77' && r?.inputChanged === false, JSON.stringify(r));
+  s = await snap();
+  check('.mat: the drop runs load with its path', s.text.toLowerCase().includes(`load('${fwd(mat).replace(/'/g, "''")}')`.toLowerCase()), s.text.slice(-200));
+  await api.session.execute(`cd('${fwd(cwd0)}')`);
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+  api.dialogs.warning = async (_t, ...b) => b.find(x => x === 'Add to Path') ?? b[0];
+  await cfg.update('commandWindow.view', 'terminal', vscode.ConfigurationTarget.Global);
 }
 
 /** Format Document on a badly indented file; syntax-error diagnostics after open/save, without running the file. */

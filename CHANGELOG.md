@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0
+
+- **Run Section and Run Selection keep the line numbers of your file:** an error names the right line and its link goes
+  there (before: `vscode_block_N` and a line counted from the start of the section). **Breakpoints stop in them**, and
+  the debugger shows your file.
+- Sections and selections can call functions defined anywhere in the same script. Run File (F5) says so when a script
+  calls one of its functions before Octave has reached the definition.
+- **F5 on a file that Octave does not find by its name** asks, as in MATLAB: *Add to Path* or *Change Folder*. Before, it
+  ran from the file's folder without saying so, and the name in the history (↑) failed afterwards. A file that is found
+  runs by its name in Octave's current folder; it no longer switches to the file's folder for the run.
+- **Queued commands** are shown, dimmed, until they run; × drops one, Stop drops all.
+- **Octave's current folder** in the Command Window's title, with a button to change it.
+- **`.mat` files:** double-click in the Explorer, drag into the editor area, drop on the Command Window (from Windows
+  Explorer) or right-click → *Load into Octave*.
+- Command Window completion: nothing is selected when the list opens, so Enter runs what you typed. Tab takes the first
+  entry; after ↑/↓ Enter takes the selected one.
+- Run Selection (F9) adds the code to the command history.
+- All lines of a warning and its "called from" lines are yellow; the lines after the first were red.
+- Fixed: "[1]" was printed when code run at `K>>` stopped at a breakpoint itself.
+
 ## 0.4.0
 
 - **Go to Definition** (F12) for variables (first assignment or parameter), local functions and function files

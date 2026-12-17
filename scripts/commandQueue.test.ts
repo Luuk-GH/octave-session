@@ -121,4 +121,19 @@ function make(): { q: CommandQueue<J>; sent: string[] } {
   assert.deepStrictEqual(sent, ['a', 'b']);
 }
 
+// Waiting behind a command (shown as queued) or only behind a query; one waiting job can be dropped.
+{
+  const { q, sent } = make();
+  q.prompt();
+  q.push(job('q', 'query')); q.push(job('a')); q.push(job('b')); q.push(job('c'));
+  const behind = (id: string) => q.behindCommand(j => j.id === id);
+  assert.deepStrictEqual(['q', 'a', 'b', 'c'].map(behind), [false, false, true, true]);
+  q.prompt();                                         // a runs
+  assert.deepStrictEqual(['a', 'b'].map(behind), [false, true]);
+  assert.strictEqual(q.cancel(j => j.id === 'b')?.id, 'b');
+  assert.strictEqual(q.cancel(j => j.id === 'a'), undefined);   // already sent
+  q.prompt();
+  assert.deepStrictEqual(sent, ['q', 'a', 'c']);
+}
+
 console.log('commandQueue: all assertions passed');

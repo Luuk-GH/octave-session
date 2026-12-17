@@ -38,7 +38,7 @@ interface Block {
 export function createOutput(outputEl: HTMLElement, host: OutputHost) {
   let current: Block | undefined;
   const blockOf = new WeakMap<Element, Block>();   // for the test hook
-  const errState = newErrState();
+  let errState = newErrState();
   let queue: { text: string; stream: 'out' | 'err' }[] = [];
   let queuedChars = 0;
   let scheduled = false;
@@ -221,6 +221,7 @@ export function createOutput(outputEl: HTMLElement, host: OutputHost) {
   function echo(text: string, prompt: string): void {
     flush();
     const b = newBlock();
+    errState = newErrState();   // the colour of a warning ends with its command
     const cmd = document.createElement('div');
     cmd.className = 'cmd';
     const p = document.createElement('span');

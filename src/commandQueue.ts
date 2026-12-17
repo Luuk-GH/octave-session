@@ -66,6 +66,18 @@ export class CommandQueue<J extends Job> {
     return done;
   }
 
+  /** Whether the waiting job that matches stands behind a command: one that runs, or one queued before it. */
+  behindCommand(match: (job: J) => boolean): boolean {
+    const i = this.pending.findIndex(match);
+    return i >= 0 && (this.inFlight?.kind === 'command' || this.pending.slice(0, i).some(j => j.kind === 'command'));
+  }
+
+  /** Drop one job that has not been sent yet. Returns it. */
+  cancel(match: (job: J) => boolean): J | undefined {
+    const i = this.pending.findIndex(match);
+    return i >= 0 ? this.pending.splice(i, 1)[0] : undefined;
+  }
+
   /** Drop the jobs that have not been sent yet (e.g. after an interrupt). Returns them. */
   cancelWaiting(): J[] {
     return this.pending.splice(0);
